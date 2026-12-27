@@ -1,24 +1,34 @@
-# NovaPay Dispute & Fraud Triage Agent
+# NovaPay Dispute & Fraud Triage Agent (v2)
 
-Production-oriented **AI Engineering** backend for fintech card-dispute and fraud triage, built with **FastAPI**, **LangGraph**, **PostgreSQL (`pgvector` + `tsvector` Hybrid RAG)**, **Google Vertex AI (EU multi-region)**, **Langfuse**, **Docker**, and **GitHub Actions → Google Cloud Run**.
+Production-oriented **AI Engineering** backend for fintech card-dispute and fraud triage, built with **FastAPI**, **LangGraph (Dual HITL + Bounded Tool Calling)**, **PostgreSQL (`pgvector` + `tsvector` Hybrid RAG & Episodic Memory)**, **Google Vertex AI (EU multi-region)**, **Langfuse**, **Docker**, and **GitHub Actions → Google Cloud Run**.
 
 ---
 
-## Architecture
+## Architecture (v2 LangGraph StateGraph)
 
 ```mermaid
 flowchart TD
-    Client["Customer App / API Client<br/>POST /disputes/triage"] --> FastAPI["FastAPI + Pydantic<br/>(app/main.py)"]
-    FastAPI --> Extract["1. guardrail_and_extract<br/>Vertex AI (extract_v1.yaml, LOW)<br/>Prompt Injection + Merchant/Amount Hints + Clean Query"]
+    Client["Customer Chat (/chat) · Analyst Console (/) · API<br/>POST /disputes/triage & /disputes/triage/stream (SSE + Rate Limiter)"] --> FastAPI["FastAPI + Pydantic<br/>(app/main.py · Sliding-Window 429)"]
+    FastAPI --> Extract["1. guardrail_and_extract<br/>Vertex AI (extract_v1.yaml, LOW)<br/>Prompt Injection + Intent Router (new_dispute | follow_up_status)"]
+
     Extract -- "injection = True" --> Escalate["escalate_human<br/>ESCALATE_HUMAN (0 extra LLM)"]
-    Extract -- "legitimate" --> Gather["2. gather_context<br/>PostgreSQL Lookup (anti-IDOR) + Hybrid RAG RRF (top-5)"]
-    Gather --> Risk["3. risk_check (Pure Python · 0 LLM)<br/>>250€ · risk>=75 · >=3 disputes/90d · unverified KYC · pending/refunded"]
-    Risk -- "risk / >250€ / not found" --> Escalate
+    Extract -- "follow_up_status" --> FollowUp["answer_followup<br/>Vertex AI (followup_v1.yaml)<br/>Multi-turn status reply (skips risk_check)"]
+
+    Extract -- "new_dispute" --> Gather["2. gather_context (Parallel ThreadPoolExecutor)<br/>Anti-IDOR PostgreSQL + Hybrid RAG RRF + Episodic customer_memories"]
+    Gather --> Risk["3. risk_check (Pure Python · 0 LLM)<br/>>250 EUR · risk>=75 · >=3 disputes/90d · unverified KYC · pending/refunded"]
+
+    Risk -- "risk / >250 EUR / not found" --> Escalate
     Risk -- "pending / refunded / disputed" --> Reject["deterministic_reject<br/>AUTO_REJECT (0 extra LLM)"]
-    Risk -- "passes all checks" --> Resolve["4. resolve_ticket<br/>Vertex AI (resolve_v1.yaml, MEDIUM)<br/>+ Deterministic Citation Verification"]
-    Escalate --> Out["TriageResponse + PostgresSaver Checkpoint + Langfuse Trace"]
+    Risk -- "passes all checks" --> Resolve["4. resolve_ticket (Bounded Tool Calling · max_tool_steps=3)<br/>Vertex AI (resolve_v1.yaml) + Citation Post-Validation<br/>Tools: get_fraud_telemetry · issue_provisional_credit (<=250 EUR) · request_card_freeze"]
+
+    Escalate --> HumanReview["human_review (Back-Office Analyst HITL)<br/>LangGraph interrupt() → POST /disputes/{thread_id}/review"]
+    Resolve -- "card freeze requested" --> ConfirmAction["confirm_action (Customer-in-the-Loop Sí/No)<br/>LangGraph interrupt() → POST /disputes/{thread_id}/confirm-action<br/>→ execute_card_freeze (0 LLM calls on resume)"]
+
+    Resolve -- "no freeze needed" --> Out["TriageResponse / SSE Stream + PostgresSaver Checkpoint + Langfuse Trace"]
+    HumanReview --> Out
+    ConfirmAction --> Out
     Reject --> Out
-    Resolve --> Out
+    FollowUp --> Out
 ```
 
 ---
@@ -37,14 +47,36 @@ Evaluated end-to-end against **20 realistic & adversarial tickets** (zero intern
 
 ---
 
+## Production Capabilities & Engineering Highlights
+
+- **Dual Human-in-the-Loop (`interrupt()` + `Command(resume=...)`):**
+  Both pauses persist full graph state in PostgreSQL via `PostgresSaver` and survive server restarts:
+  - **Back-Office Analyst Review (`human_review`):** High-risk, `>250 EUR`, or prompt-injection escalations pause until an analyst submits a decision at `POST /disputes/{thread_id}/review`.
+  - **Customer-in-the-Loop Confirmation (`confirm_action`):** High-impact irreversible actions (permanent card freeze via `request_card_freeze`) pause for explicit customer Sí/No consent at `POST /disputes/{thread_id}/confirm-action`, executing `execute_card_freeze` deterministically with **0 LLM calls on resume**.
+- **Two-Tier Memory Architecture:**
+  - **Short-Term Memory:** Sliding conversation window per `thread_id` (persisted by `PostgresSaver`), enabling natural multi-turn follow-ups (e.g., *"Aún no me ha llegado el reembolso"*) routed directly to `answer_followup` without re-triggering `risk_check`.
+  - **Long-Term Episodic Memory:** `pgvector`-indexed `customer_memories` table keyed by `account_id` to recall prior customer dispute context across separate threads.
+- **Bounded Tool Calling & Tool-Level Guardrails:**
+  `resolve_ticket` executes a strictly bounded Vertex AI tool loop (`max_tool_steps=3`) over `get_fraud_telemetry`, `issue_provisional_credit`, and `request_card_freeze`. Hard compliance limits (e.g., `<= 250 EUR` cap on `issue_provisional_credit`) are enforced inside the tool code itself—not just in prompts—and every tool invocation is recorded in **Langfuse** as a native `as_type="tool"` span.
+- **Real-Time SSE Streaming & Dual Web UIs:**
+  `POST /disputes/triage/stream` emits live Server-Sent Events per graph node, powering two built-in interfaces:
+  - `/` — **Analyst & Debug Console** (trace inspection, risk flags, citations, and analyst HITL approvals).
+  - `/chat` — **Customer Neobank Chat** (consumer-facing conversational triage with inline Sí/No card-freeze confirmation cards).
+- **4x End-to-End Latency Optimization (~60 s → ~15 s):**
+  Cut complex tool-calling flows by ~4x via four targeted optimizations: (1) combining function calling + structured JSON schema output to eliminate redundant LLM round-trips, (2) setting `LOW` thinking level on tool-calling loops, (3) parallelizing anti-IDOR DB lookup, Hybrid RAG, and episodic memory retrieval inside `gather_context` with `ThreadPoolExecutor`, and (4) adding a ~1 ms SQL `EXISTS` short-circuit to skip embedding/vector search when an account has no stored memories.
+- **Edge Protection & Cloud Run Rate Limiting:**
+  In-memory per-IP sliding-window rate limiter returning HTTP `429 Too Many Requests` with `X-Forwarded-For` support for Google Cloud Run / reverse-proxy deployments.
+
+---
+
 ## Key Technical Decisions (Trade-offs)
 
 1. **PostgreSQL (`pgvector` + `tsvector` + RRF) over a separate vector DB:**
-   One engine stores transactional ledgers (`accounts`, `transactions`), 768-dim embeddings (`HNSW`), Spanish full-text lexemes (`GIN` on a `GENERATED ALWAYS AS` `tsvector` column), and LangGraph checkpoints (`PostgresSaver`). Reciprocal Rank Fusion (`1/(60+rank_sem) + 1/(60+rank_lex)`) merges semantic and exact-code (`VISA-10.4`, `MCC 6051`, `Tukowiecka`) matches in a single SQL round-trip without calibrating incompatible score scales.
-2. **Deterministic LangGraph workflow over an open ReAct tool-calling loop:**
-   Every dispute always requires DB lookup + policy retrieval, and hard compliance rules (`> 250 EUR`, `risk_score >= 75`, `disputes_last_90d >= 3`, `kyc_verified = FALSE`, `pending`/`refunded`/`disputed`) must **never** be left to probabilistic LLM reasoning. Separating `risk_check` in pure Python eliminates hallucinated threshold checks and cuts latency/cost on blocked cases.
+   One engine stores transactional ledgers (`accounts`, `transactions`), 768-dim policy embeddings (`HNSW`), episodic `customer_memories`, Spanish full-text lexemes (`GIN` on a `GENERATED ALWAYS AS` `tsvector` column), and LangGraph checkpoints (`PostgresSaver`). Reciprocal Rank Fusion (`1/(60+rank_sem) + 1/(60+rank_lex)`) merges semantic and exact-code (`VISA-10.4`, `MCC 6051`, `Tukowiecka`) matches in a single SQL round-trip without calibrating incompatible score scales.
+2. **Hybrid Deterministic Graph + Bounded Tools over an open ReAct loop:**
+   Hard compliance rules (`> 250 EUR`, `risk_score >= 75`, `disputes_last_90d >= 3`, `kyc_verified = FALSE`, `pending`/`refunded`/`disputed`) live in pure Python (`risk_check`) and tool-level guards—never left to probabilistic LLM reasoning. LLM tool calling is strictly bounded (`max_tool_steps=3`) inside `resolve_ticket` only after deterministic checks pass.
 3. **Hexagonal `AIClient` + versioned `.yaml` prompts:**
-   Prompts (`prompts/extract_v1.yaml`, `prompts/resolve_v1.yaml`) store system/user templates, `model`, `temperature`, and `thinking_level` (`LOW` for extraction, `MEDIUM` for policy reasoning), validated by Pydantic at load time. Every call is traced in **Langfuse** with exact token usage (including reasoning tokens).
+   Prompts (`prompts/extract_v1.yaml`, `prompts/resolve_v1.yaml`, `prompts/followup_v1.yaml`) store system/user templates, `model`, `temperature`, and `thinking_level`, validated by Pydantic at load time. Every LLM and tool call is traced in **Langfuse** with exact token usage (including reasoning tokens).
 4. **Vertex AI EU multi-region (`GCP_LOCATION=eu`) + ADC / IAM:**
    Uses `gemini-embedding-2` (768-dim Matryoshka) and `gemini-3.8-flash` on the `eu` multi-region endpoint for GDPR data residency, authenticating via Application Default Credentials locally and Cloud Run Service Account IAM in production (zero static API keys).
 5. **Anti-hallucination citation post-validation:**
@@ -57,16 +89,18 @@ Evaluated end-to-end against **20 realistic & adversarial tickets** (zero intern
 ```text
 ├── .github/workflows/ci-cd.yml   # pytest CI + Artifact Registry build + Cloud Run deploy
 ├── app/
-│   ├── agent/                    # LangGraph StateGraph (schemas, state, nodes, graph)
-│   ├── api/                      # FastAPI routes (GET /health, POST /disputes/triage) & schemas
-│   ├── core/                     # Pydantic Settings + Hexagonal AIClient (Vertex AI + Langfuse)
+│   ├── agent/                    # LangGraph v2 StateGraph (graph, nodes, tools, schemas, state)
+│   ├── api/                      # FastAPI routes (/triage, /triage/stream, /review, /confirm-action) & schemas
+│   ├── core/                     # Pydantic Settings, Hexagonal AIClient (Vertex AI + Langfuse) & Rate Limiter
 │   ├── db/                       # schema.sql, seed.sql, anti-IDOR PostgreSQL repository
+│   ├── memory/                   # Long-term pgvector episodic memory store (customer_memories)
 │   ├── rag/                      # Clause-aware PDF ingestion (PyMuPDF) + Hybrid RRF retriever
-│   └── main.py                   # FastAPI app factory with lifespan pool/checkpointer
+│   ├── static/                   # Dual Web UIs: index.html (Analyst Console) & chat.html (Customer Chat)
+│   └── main.py                   # FastAPI app factory with lifespan pool & PostgresSaver checkpointer
 ├── data/policies/                # 4 realistic corporate policy PDFs (33 pages, 46 clauses)
 ├── evals/                        # 20-case golden_dataset.json + run_evals.py runner
-├── prompts/                      # Versioned YAML prompts (extract_v1.yaml, resolve_v1.yaml)
-├── tests/                        # Offline pytest unit suite (risk rules, prompts, citations, API)
+├── prompts/                      # Versioned YAML prompts (extract_v1, resolve_v1, followup_v1)
+├── tests/                        # 27+ offline pytest unit tests (risk, HITL, tools, memory, citations, API)
 ├── Dockerfile                    # Multi-stage Python 3.12-slim + uv (non-root, Cloud Run ready)
 └── docker-compose.yml            # Local PostgreSQL 16 (pgvector) + Adminer
 ```
@@ -88,20 +122,34 @@ Get-Content -Raw app/db/seed.sql   | docker compose exec -T db sh -c 'psql -v ON
 uv sync
 uv run python -m app.rag.ingest
 
-# 4. Run offline unit tests (13 tests, <1s)
+# 4. Run offline unit tests (27+ tests, <1s, zero external API calls)
 uv run pytest -v
 
-# 5. Start the FastAPI server (Swagger UI at http://127.0.0.1:8000/docs)
+# 5. Start the FastAPI server
 uv run uvicorn app.main:app --reload
 ```
 
-### Example Request
+Once running, open:
+- **Analyst & Debug Console:** `http://127.0.0.1:8000/`
+- **Customer Neobank Chat:** `http://127.0.0.1:8000/chat`
+- **Swagger / OpenAPI Docs:** `http://127.0.0.1:8000/docs`
+
+### Example Requests
 
 ```bash
+# Synchronous triage
 curl -X POST http://127.0.0.1:8000/disputes/triage \
   -H "Content-Type: application/json" \
   -d '{
     "account_id": "ACC-1001",
     "ticket_text": "Hola, me han cobrado dos veces 64,90€ en Zara Online el mismo día. Quiero el reembolso del duplicado."
+  }'
+
+# Real-time SSE stream
+curl -N -X POST http://127.0.0.1:8000/disputes/triage/stream \
+  -H "Content-Type: application/json" \
+  -d '{
+    "account_id": "ACC-1001",
+    "ticket_text": "Me han hecho un cargo fraudulento que no reconozco y quiero bloquear mi tarjeta."
   }'
 ```

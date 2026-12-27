@@ -1,14 +1,29 @@
-"""LangGraph node implementations (LLM extraction/resolution + deterministic risk rules)."""
+"""LangGraph node implementations (LLM extraction/resolution, deterministic risk rules, HITL & memory)."""
 
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from app.agent.schemas import LLMResolution, TicketExtraction, TriageDecision
+from google.genai import types
+from langgraph.types import interrupt
+
+from app.agent.schemas import (
+    FollowUpReply,
+    LLMResolution,
+    TicketExtraction,
+    TriageDecision,
+)
 from app.agent.state import TriageState
+from app.agent.tools import (
+    execute_card_freeze,
+    get_fraud_telemetry,
+    issue_provisional_credit,
+)
 from app.core.ai_client import AIClient
 from app.db.repository import find_transaction_context
+from app.memory.store import retrieve_customer_memories, save_customer_memory
 from app.rag.retriever import retrieve_policies
 
 # Deterministic policy thresholds (NovaPay Risk Guidelines NP-RSK-1.1..1.4)
@@ -17,24 +32,65 @@ HIGH_RISK_SCORE_THRESHOLD = 75
 REPEAT_DISPUTE_90D_THRESHOLD = 3
 
 
+def _format_history(messages: list[dict[str, str]] | None) -> str:
+    """Format short-term multi-turn conversation history for LLM prompts."""
+    if not messages:
+        return "Sin historial previo (primer turno)."
+    lines = []
+    for msg in messages:
+        role_label = "Cliente" if msg.get("role") == "user" else "Agente NovaPay"
+        lines.append(f"- {role_label}: {msg.get('content', '')}")
+    return "\n".join(lines)
+
+
+def _format_memories(memories: list[dict[str, Any]] | None) -> str:
+    """Format retrieved long-term episodic memories for policy reasoning."""
+    if not memories:
+        return "Sin disputas previas registradas en la memoria episódica de esta cuenta."
+    return "\n".join(f"- {m['summary']}" for m in memories)
+
+
 def guardrail_and_extract(state: TriageState, ai_client: AIClient) -> dict[str, Any]:
-    """Node 1: Detect prompt injection and extract transaction_id + clean RAG query."""
+    """Node 1: Detect prompt injection and extract hints + clean RAG query using short-term history."""
+    history_str = _format_history(state.get("messages"))
     extraction = ai_client.run_structured(
         prompt_name="extract_v1",
-        variables={"ticket_text": state["ticket_text"]},
+        variables={
+            "conversation_history": history_str,
+            "ticket_text": state["ticket_text"],
+        },
         response_schema=TicketExtraction,
         trace_metadata={"node": "guardrail_and_extract"},
     )
+    user_turn = [{"role": "user", "content": state["ticket_text"]}]
+    next_turn = int(state.get("turn_count") or 0) + 1
+
     if extraction.prompt_injection_detected:
         return {
+            "messages": user_turn,
+            "turn_count": next_turn,
             "extraction": extraction,
+            "db_context": None,
+            "retrieved_chunks": [],
+            "customer_memories": [],
+            "tools_called": [],
+            "pending_action": None,
             "risk_flags": ["PROMPT_INJECTION_DETECTED"],
             "force_decision": "ESCALATE_HUMAN",
             "force_citations": ["NP-RSK-2.1"],
             "force_reason": extraction.injection_reason
             or "Posible intento de manipulación o ingeniería social detectado.",
         }
-    return {"extraction": extraction}
+    return {
+        "messages": user_turn,
+        "turn_count": next_turn,
+        "extraction": extraction,
+        "tools_called": [],
+        "pending_action": None,
+        "force_decision": None,
+        "force_citations": [],
+        "force_reason": None,
+    }
 
 
 def _resolve_tx_id(state: TriageState) -> str | None:
@@ -47,17 +103,28 @@ def _resolve_tx_id(state: TriageState) -> str | None:
 
 
 def gather_context(state: TriageState) -> dict[str, Any]:
-    """Node 2: Fetch objective facts from PostgreSQL + relevant clauses via Hybrid RAG."""
+    """Node 2: Fetch PostgreSQL facts + Hybrid RAG clauses + Long-Term memories in parallel."""
     extraction = state["extraction"]
+    account_id = state.get("account_id")
 
-    db_context = find_transaction_context(
-        transaction_id=extraction.transaction_id,
-        account_id=state.get("account_id"),
-        merchant_hint=extraction.merchant_hint,
-        amount_hint=extraction.amount_hint,
-    )
-
-    chunks = retrieve_policies(query=extraction.search_query, top_k=5)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        db_future = pool.submit(
+            find_transaction_context,
+            transaction_id=extraction.transaction_id,
+            account_id=account_id,
+            merchant_hint=extraction.merchant_hint,
+            amount_hint=extraction.amount_hint,
+        )
+        rag_future = pool.submit(retrieve_policies, query=extraction.search_query, top_k=5)
+        mem_future = pool.submit(
+            retrieve_customer_memories,
+            account_id=account_id,
+            query=f"{extraction.search_query} {state['ticket_text']}",
+            top_k=3,
+        )
+        db_context = db_future.result()
+        chunks = rag_future.result()
+        memories = mem_future.result()
     serialized_chunks = [
         {
             "clause_id": c.clause_id,
@@ -72,9 +139,23 @@ def gather_context(state: TriageState) -> dict[str, Any]:
         for c in chunks
     ]
 
+    serialized_memories = [
+        {
+            "id": m.id,
+            "thread_id": m.thread_id,
+            "transaction_id": m.transaction_id,
+            "decision": m.decision,
+            "decided_by": m.decided_by,
+            "summary": m.summary,
+            "similarity": m.similarity,
+        }
+        for m in memories
+    ]
+
     return {
         "db_context": db_context,
         "retrieved_chunks": serialized_chunks,
+        "customer_memories": serialized_memories,
     }
 
 
@@ -82,7 +163,6 @@ def risk_check(state: TriageState) -> dict[str, Any]:
     """Node 3 (100% DETERMINISTIC Python, 0 LLM): enforce hard NovaPay risk & status rules."""
     db = state.get("db_context")
 
-    # 1. Missing or non-existent transaction -> mandatory escalation (NP-RSK-2.1)
     if db is None:
         return {
             "risk_flags": ["TRANSACTION_NOT_FOUND"],
@@ -91,7 +171,6 @@ def risk_check(state: TriageState) -> dict[str, Any]:
             "force_reason": "No se ha encontrado la transacción indicada en los registros de NovaPay.",
         }
 
-    # 2. Terminal / non-disputable transaction statuses -> deterministic AUTO_REJECT
     status = db["status"]
     if status == "pending":
         return {
@@ -115,7 +194,6 @@ def risk_check(state: TriageState) -> dict[str, Any]:
             "force_reason": f"La transacción ya tiene un expediente previo en estado '{status}'.",
         }
 
-    # 3. Hard escalation triggers (accumulate ALL flags so the human analyst gets full context)
     risk_flags: list[str] = []
     citations: list[str] = []
     reasons: list[str] = []
@@ -148,7 +226,6 @@ def risk_check(state: TriageState) -> dict[str, Any]:
             "force_reason": " ".join(reasons),
         }
 
-    # Passed all deterministic checks -> proceed to LLM policy resolution
     return {
         "risk_flags": [],
         "force_decision": None,
@@ -158,7 +235,7 @@ def risk_check(state: TriageState) -> dict[str, Any]:
 
 
 def escalate_human(state: TriageState) -> dict[str, Any]:
-    """Terminal node for guardrail or deterministic escalations (zero extra LLM cost)."""
+    """Prepare structured escalation packet before pausing in `human_review`."""
     extraction = state.get("extraction")
     is_guardrail = bool(extraction and extraction.prompt_injection_detected)
     tx_id = _resolve_tx_id(state)
@@ -189,7 +266,10 @@ def escalate_human(state: TriageState) -> dict[str, Any]:
         internal_reasoning=state.get("force_reason") or "Escalado por regla determinista.",
         customer_response=customer_msg,
     )
-    return {"final_decision": decision}
+    return {
+        "messages": [{"role": "assistant", "content": customer_msg}],
+        "final_decision": decision,
+    }
 
 
 def deterministic_reject(state: TriageState) -> dict[str, Any]:
@@ -223,29 +303,160 @@ def deterministic_reject(state: TriageState) -> dict[str, Any]:
         internal_reasoning=state.get("force_reason") or "Rechazado por regla determinista.",
         customer_response=customer_msg,
     )
-    return {"final_decision": decision}
+    save_customer_memory(
+        account_id=state.get("account_id"),
+        thread_id=state.get("thread_id", "unknown"),
+        decision=decision,
+        db_context=state.get("db_context"),
+    )
+    return {
+        "messages": [{"role": "assistant", "content": customer_msg}],
+        "final_decision": decision,
+    }
+
+
+def _build_resolve_tool_declarations() -> list[types.FunctionDeclaration]:
+    return [
+        types.FunctionDeclaration(
+            name="get_fraud_telemetry",
+            description=(
+                "Consulta señales antifraude (IP, país, dispositivo reconocido y Compelling Evidence 3.0) "
+                "para una transacción. Úsala SOLO en reclamaciones de fraude u operación no autorizada."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "transaction_id": types.Schema(
+                        type=types.Type.STRING,
+                        description="Identificador de la transacción (ej. TXN-9003).",
+                    ),
+                },
+                required=["transaction_id"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="issue_provisional_credit",
+            description=(
+                "Registra el abono provisional en el sistema cuando la disputa cumple todos los criterios "
+                "para AUTO_APPROVE (importe máximo 250.00 EUR)."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "transaction_id": types.Schema(type=types.Type.STRING),
+                    "amount_eur": types.Schema(type=types.Type.NUMBER),
+                    "clause_id": types.Schema(
+                        type=types.Type.STRING,
+                        description="Cláusula de política aplicable (ej. NP-FRD-2.1 o NP-DUP-2.1).",
+                    ),
+                    "reason": types.Schema(type=types.Type.STRING),
+                },
+                required=["transaction_id", "amount_eur", "clause_id", "reason"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="request_card_freeze",
+            description=(
+                "Propone el bloqueo preventivo permanente de la tarjeta comprometida previa confirmación "
+                "del cliente (Customer-in-the-Loop). Úsala SOLO al aprobar fraude no autorizado (NP-FRD-5.1)."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "transaction_id": types.Schema(type=types.Type.STRING),
+                    "reason": types.Schema(
+                        type=types.Type.STRING,
+                        description="Motivo claro para mostrar al cliente antes de confirmar el bloqueo.",
+                    ),
+                },
+                required=["transaction_id", "reason"],
+            ),
+        ),
+    ]
 
 
 def resolve_ticket(state: TriageState, ai_client: AIClient) -> dict[str, Any]:
-    """Node 4 (LLM policy reasoning): cross DB facts + Hybrid RAG chunks into a strict decision."""
+    """Node 4 (LLM policy reasoning + bounded Tool Calling): cross DB facts + RAG + memory."""
     chunks = state.get("retrieved_chunks", [])
     valid_clause_ids = {c["clause_id"] for c in chunks}
 
     policy_context = "\n\n---\n\n".join(
         f"[{c['citation']}]\n{c['content']}" for c in chunks
     )
+    db_ctx = state.get("db_context") or {}
     db_context_str = json.dumps(state.get("db_context"), ensure_ascii=False, indent=2)
 
-    llm_out = ai_client.run_structured(
-        prompt_name="resolve_v1",
-        variables={
-            "ticket_text": state["ticket_text"],
-            "db_context": db_context_str,
-            "policy_context": policy_context,
-        },
-        response_schema=LLMResolution,
-        trace_metadata={"node": "resolve_ticket"},
-    )
+    variables = {
+        "conversation_history": _format_history(state.get("messages")),
+        "ticket_text": state["ticket_text"],
+        "db_context": db_context_str,
+        "memory_context": _format_memories(state.get("customer_memories")),
+        "policy_context": policy_context,
+    }
+
+    staged_freeze: dict[str, Any] = {"pending": None}
+    account_id = state.get("account_id") or db_ctx.get("account_id") or ""
+    thread_id = state.get("thread_id", "unknown")
+
+    def _handle_telemetry(args: dict[str, Any]) -> dict[str, Any]:
+        return get_fraud_telemetry(str(args.get("transaction_id") or _resolve_tx_id(state) or ""))
+
+    def _handle_credit(args: dict[str, Any]) -> dict[str, Any]:
+        return issue_provisional_credit(
+            account_id=account_id,
+            thread_id=thread_id,
+            transaction_id=str(args.get("transaction_id") or _resolve_tx_id(state) or ""),
+            amount_eur=float(args.get("amount_eur") or db_ctx.get("amount_eur") or 0.0),
+            clause_id=str(args.get("clause_id") or "NP-DUP-2.1"),
+            reason=str(args.get("reason") or "Abono provisional aprobado por política."),
+        )
+
+    def _handle_freeze_request(args: dict[str, Any]) -> dict[str, Any]:
+        tx_id = str(args.get("transaction_id") or _resolve_tx_id(state) or "")
+        reason = str(
+            args.get("reason")
+            or "Se ha detectado una operación no autorizada en entorno online sin autenticación 3DS."
+        )
+        staged_freeze["pending"] = {
+            "type": "CONFIRM_ACTION",
+            "action_type": "FREEZE_CARD",
+            "transaction_id": tx_id,
+            "merchant_name": db_ctx.get("merchant_name"),
+            "amount_eur": db_ctx.get("amount_eur"),
+            "reason": reason,
+            "title": "Confirmar bloqueo preventivo de tarjeta",
+            "question": (
+                "Por seguridad (cláusula NP-FRD-5.1), recomendamos bloquear permanentemente tu tarjeta "
+                "comprometida y emitir una nueva. ¿Confirmas que procedamos con el bloqueo ahora?"
+            ),
+        }
+        return {
+            "status": "STAGED_FOR_CUSTOMER_CONFIRMATION",
+            "message": "Acción en espera de confirmación explícita del cliente (Sí / No).",
+        }
+
+    tools_called: list[dict[str, Any]] = []
+    if hasattr(ai_client, "run_with_tools"):
+        llm_out, tools_called = ai_client.run_with_tools(
+            prompt_name="resolve_v1",
+            variables=variables,
+            response_schema=LLMResolution,
+            tool_declarations=_build_resolve_tool_declarations(),
+            tool_handlers={
+                "get_fraud_telemetry": _handle_telemetry,
+                "issue_provisional_credit": _handle_credit,
+                "request_card_freeze": _handle_freeze_request,
+            },
+            max_tool_steps=3,
+            trace_metadata={"node": "resolve_ticket"},
+        )
+    else:
+        llm_out = ai_client.run_structured(
+            prompt_name="resolve_v1",
+            variables=variables,
+            response_schema=LLMResolution,
+            trace_metadata={"node": "resolve_ticket"},
+        )
 
     # Defense-in-depth: strip any hallucinated clause ID not present in retrieved chunks
     verified_citations = [c for c in llm_out.citations if c in valid_clause_ids]
@@ -259,4 +470,203 @@ def resolve_ticket(state: TriageState, ai_client: AIClient) -> dict[str, Any]:
         internal_reasoning=llm_out.internal_reasoning,
         customer_response=llm_out.customer_response,
     )
-    return {"final_decision": decision}
+
+    # Only stage card freeze when the decision is actually AUTO_APPROVE
+    pending_action = staged_freeze["pending"] if decision.decision == "AUTO_APPROVE" else None
+
+    # Persist to long-term episodic memory immediately only if NOT pausing for HITL / confirmation
+    if decision.decision != "ESCALATE_HUMAN" and pending_action is None:
+        save_customer_memory(
+            account_id=state.get("account_id"),
+            thread_id=thread_id,
+            decision=decision,
+            db_context=state.get("db_context"),
+        )
+
+    return {
+        "messages": [{"role": "assistant", "content": llm_out.customer_response}],
+        "tools_called": tools_called,
+        "pending_action": pending_action,
+        "final_decision": decision,
+    }
+
+
+def confirm_action(state: TriageState) -> dict[str, Any]:
+    """Node 7 (Customer-in-the-Loop): pause via `interrupt()` before executing FREEZE_CARD.
+
+    Zero LLM calls on resume! Executes `execute_card_freeze` in PostgreSQL only after
+    the customer clicks 'Sí' (`confirmed=True`) or records the decline if 'No' (`confirmed=False`).
+    """
+    pending = state.get("pending_action") or {}
+    prior: TriageDecision = state["final_decision"]
+
+    # Pause here until customer responds via POST /disputes/{thread_id}/confirm-action
+    user_choice: dict[str, Any] = interrupt(pending)
+    confirmed = bool(user_choice.get("confirmed", False))
+
+    account_id = state.get("account_id") or (state.get("db_context") or {}).get("account_id") or ""
+    thread_id = state.get("thread_id", "unknown")
+    tx_id = pending.get("transaction_id") or prior.transaction_id
+    reason = str(pending.get("reason") or "Bloqueo preventivo tras fraude online confirmado.")
+
+    action_result = execute_card_freeze(
+        account_id=account_id,
+        thread_id=thread_id,
+        transaction_id=tx_id,
+        reason=reason,
+        confirmed=confirmed,
+    )
+
+    if confirmed:
+        user_msg = "Sí, confirmo bloquear mi tarjeta por seguridad."
+        assistant_msg = (
+            "Confirmado: hemos bloqueado permanentemente tu tarjeta comprometida y hemos iniciado "
+            "la emisión automática de una nueva tarjeta. Tu abono provisional sigue aprobado."
+        )
+        note = "Cliente confirmó el bloqueo preventivo de la tarjeta (FREEZE_CARD ejecutado)."
+    else:
+        user_msg = "No, prefiero mantener mi tarjeta activa por ahora."
+        assistant_msg = (
+            "Entendido: hemos mantenido tu tarjeta activa por el momento conforme a tu indicación. "
+            "Te recomendamos bloquearla desde la app de NovaPay en cuanto puedas para evitar nuevos cargos no autorizados."
+        )
+        note = "Cliente declinó el bloqueo preventivo inmediato de la tarjeta (FREEZE_CARD_DECLINED)."
+
+    updated = prior.model_copy(
+        update={
+            "internal_reasoning": f"{prior.internal_reasoning}\n\n[Confirmación cliente]: {note}",
+            "customer_response": assistant_msg,
+        }
+    )
+
+    save_customer_memory(
+        account_id=account_id,
+        thread_id=thread_id,
+        decision=updated,
+        db_context=state.get("db_context"),
+    )
+
+    existing_tools = list(state.get("tools_called") or [])
+    existing_tools.append(
+        {
+            "name": "execute_card_freeze",
+            "args": {"transaction_id": tx_id, "confirmed": confirmed},
+            "result": action_result,
+        }
+    )
+
+    return {
+        "messages": [
+            {"role": "user", "content": user_msg},
+            {"role": "assistant", "content": assistant_msg},
+        ],
+        "tools_called": existing_tools,
+        "pending_action": None,
+        "final_decision": updated,
+    }
+
+
+def human_review(state: TriageState) -> dict[str, Any]:
+    """Node 5 (Human-in-the-Loop): pause graph via `interrupt()` until an analyst decides."""
+    prior: TriageDecision = state["final_decision"]
+    db = state.get("db_context") or {}
+
+    review_packet = {
+        "status": "PENDING_HUMAN_REVIEW",
+        "transaction_id": prior.transaction_id,
+        "merchant_name": db.get("merchant_name"),
+        "amount_eur": db.get("amount_eur"),
+        "decided_by": prior.decided_by,
+        "citations": prior.citations,
+        "risk_flags": prior.risk_flags,
+        "past_memories": [m["summary"] for m in state.get("customer_memories", [])],
+        "internal_reasoning": prior.internal_reasoning,
+    }
+
+    analyst_input: dict[str, Any] = interrupt(review_packet)
+
+    action = str(analyst_input.get("action", "")).strip().upper()
+    analyst_notes = str(analyst_input.get("analyst_notes", "")).strip()
+
+    if action == "APPROVE":
+        final_decision_type = "HUMAN_APPROVED"
+        customer_msg = (
+            "Tras la revisión manual de tu expediente por parte de nuestro equipo senior de "
+            "Disputas y Riesgo, hemos aprobado tu solicitud de reembolso. "
+            "El abono se reflejará en tu cuenta en los próximos días laborables."
+        )
+    else:
+        final_decision_type = "HUMAN_REJECTED"
+        customer_msg = (
+            "Tras la revisión manual de tu expediente por parte de nuestro equipo senior de "
+            "Disputas y Riesgo, lamentamos informarte de que no procede la aprobación del reembolso "
+            "conforme a las políticas aplicables de NovaPay."
+        )
+
+    combined_reasoning = (
+        f"{prior.internal_reasoning}\n\n"
+        f"[Resolución Analista Humano — {final_decision_type}]: {analyst_notes or 'Sin notas adicionales.'}"
+    )
+
+    updated = TriageDecision(
+        decision=final_decision_type,
+        decided_by="human_analyst",
+        transaction_id=prior.transaction_id,
+        citations=prior.citations,
+        risk_flags=prior.risk_flags,
+        internal_reasoning=combined_reasoning,
+        customer_response=customer_msg,
+        analyst_notes=analyst_notes or None,
+    )
+
+    # Persist human-resolved episode + analyst notes into long-term episodic memory
+    save_customer_memory(
+        account_id=state.get("account_id"),
+        thread_id=state.get("thread_id", "unknown"),
+        decision=updated,
+        db_context=state.get("db_context"),
+    )
+
+    return {
+        "messages": [{"role": "assistant", "content": customer_msg}],
+        "final_decision": updated,
+    }
+
+
+def answer_followup(state: TriageState, ai_client: AIClient) -> dict[str, Any]:
+    """Node 6 (Conversational Follow-up): answer status/clarification questions on an existing case.
+
+    Preserves the resolved `final_decision` (decision, decided_by, transaction_id, citations,
+    risk_flags, analyst_notes) without re-running `risk_check` or opening a redundant HITL pause.
+    """
+    prior: TriageDecision = state["final_decision"]
+    decision_summary = json.dumps(
+        {
+            "decision": prior.decision,
+            "decided_by": prior.decided_by,
+            "transaction_id": prior.transaction_id,
+            "citations": prior.citations,
+            "previous_customer_response": prior.customer_response,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+    db_context_str = json.dumps(state.get("db_context"), ensure_ascii=False, indent=2)
+
+    reply = ai_client.run_structured(
+        prompt_name="followup_v1",
+        variables={
+            "conversation_history": _format_history(state.get("messages")),
+            "current_decision": decision_summary,
+            "db_context": db_context_str,
+            "ticket_text": state["ticket_text"],
+        },
+        response_schema=FollowUpReply,
+        trace_metadata={"node": "answer_followup"},
+    )
+
+    updated = prior.model_copy(update={"customer_response": reply.customer_response})
+    return {
+        "messages": [{"role": "assistant", "content": reply.customer_response}],
+        "final_decision": updated,
+    }

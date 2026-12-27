@@ -12,6 +12,9 @@ from app.api.routes import router
 
 
 class _FakeGraph:
+    def get_state(self, config):
+        return None
+
     def invoke(self, state, config):
         return {
             "final_decision": TriageDecision(

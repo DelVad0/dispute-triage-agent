@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from app.agent.schemas import DecisionSource, DecisionType
+
+ReviewStatus = Literal[
+    "RESOLVED",
+    "PENDING_HUMAN_REVIEW",
+    "PENDING_USER_CONFIRMATION",
+    "RESOLVED_BY_HUMAN",
+]
 
 
 class TriageRequest(BaseModel):
@@ -35,17 +42,58 @@ class TriageRequest(BaseModel):
     )
 
 
+class HumanReviewRequest(BaseModel):
+    """Analyst decision submitted to resume a paused LangGraph HITL interrupt."""
+
+    action: Literal["APPROVE", "REJECT"] = Field(
+        ...,
+        description="Final manual decision by the senior dispute analyst.",
+    )
+    analyst_notes: str = Field(
+        ...,
+        min_length=5,
+        max_length=2000,
+        description="Auditable justification recorded by the analyst.",
+        examples=["Verificada denuncia policial y extracto bancario. Procede abono."],
+    )
+
+
+class ConfirmActionRequest(BaseModel):
+    """Customer confirmation ('Sí' / 'No') submitted to resume a paused `confirm_action` interrupt."""
+
+    confirmed: bool = Field(
+        ...,
+        description="True ('Sí') to execute the staged card freeze; False ('No') to keep the card active.",
+    )
+
+
+class ChatMessage(BaseModel):
+    """One persisted turn in the thread's short-term conversation history."""
+
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class TriageResponse(BaseModel):
-    """Auditable triage decision returned by POST /disputes/triage."""
+    """Auditable triage decision returned by POST /disputes/triage and HITL endpoints."""
 
     thread_id: str
     decision: DecisionType
     decided_by: DecisionSource
+    requires_human_review: bool = False
+    requires_user_confirmation: bool = False
+    review_status: ReviewStatus = "RESOLVED"
+    pending_action: dict[str, Any] | None = None
+    tools_called: list[dict[str, Any]] = Field(default_factory=list)
     transaction_id: str | None = None
     citations: list[str] = Field(default_factory=list)
     risk_flags: list[str] = Field(default_factory=list)
     internal_reasoning: str
     customer_response: str
+    analyst_notes: str | None = None
+    turn_count: int = 1
+    messages: list[ChatMessage] = Field(default_factory=list)
+    memories_used: list[str] = Field(default_factory=list)
     latency_ms: int
 
 

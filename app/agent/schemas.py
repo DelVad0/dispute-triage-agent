@@ -7,13 +7,25 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 DisputeCategory = Literal["fraud", "duplicate", "merchandise", "risk", "other"]
-DecisionType = Literal["AUTO_APPROVE", "AUTO_REJECT", "ESCALATE_HUMAN"]
-DecisionSource = Literal["guardrail", "deterministic_rule", "llm_policy"]
+TicketIntent = Literal["new_dispute", "follow_up_status"]
+LLMDecisionType = Literal["AUTO_APPROVE", "AUTO_REJECT", "ESCALATE_HUMAN"]
+DecisionType = Literal[
+    "AUTO_APPROVE",
+    "AUTO_REJECT",
+    "ESCALATE_HUMAN",
+    "HUMAN_APPROVED",
+    "HUMAN_REJECTED",
+]
+DecisionSource = Literal["guardrail", "deterministic_rule", "llm_policy", "human_analyst"]
 
 
 class TicketExtraction(BaseModel):
-    """Structured output of the initial guardrail & extraction node (`extract_v1.yaml`)."""
+    """Structured output of the initial guardrail & intent-router node (`extract_v1.yaml`)."""
 
+    intent: TicketIntent = Field(
+        default="new_dispute",
+        description="Whether this message starts/updates a dispute or asks a follow-up/status question on the resolved case.",
+    )
     transaction_id: str | None = Field(
         default=None,
         description="Transaction ID in TXN-XXXX format if explicitly mentioned by the customer.",
@@ -45,7 +57,7 @@ class TicketExtraction(BaseModel):
 class LLMResolution(BaseModel):
     """Structured output expected directly from the policy resolution LLM (`resolve_v1.yaml`)."""
 
-    decision: DecisionType
+    decision: LLMDecisionType
     citations: list[str] = Field(
         default_factory=list,
         description="Exact clause IDs from retrieved policy context (e.g. ['NP-DUP-2.1']).",
@@ -55,6 +67,14 @@ class LLMResolution(BaseModel):
     )
     customer_response: str = Field(
         description="Clear, polite Spanish response to the customer without leaking internal DB/risk fields.",
+    )
+
+
+class FollowUpReply(BaseModel):
+    """Structured output of the follow-up status node (`followup_v1.yaml`)."""
+
+    customer_response: str = Field(
+        description="Clear, polite Spanish follow-up answer grounded in the existing case decision.",
     )
 
 
@@ -68,3 +88,4 @@ class TriageDecision(BaseModel):
     risk_flags: list[str] = Field(default_factory=list)
     internal_reasoning: str
     customer_response: str
+    analyst_notes: str | None = None

@@ -198,3 +198,64 @@ def get_transaction_context(
     settings: Settings | None = None,
 ) -> dict[str, Any] | None:
     return find_transaction_context(transaction_id=transaction_id, settings=settings)
+
+
+def list_demo_accounts(settings: Settings | None = None) -> list[dict[str, Any]]:
+    """Return all demo accounts with their transactions for the interactive NovaPay UI."""
+    cfg = settings or get_settings()
+    now_utc = datetime.now(UTC)
+
+    with psycopg.connect(cfg.database_url, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT account_id, customer_name, tier, account_created_at,
+                       risk_score, disputes_last_90d, kyc_verified
+                FROM accounts
+                ORDER BY account_id ASC;
+                """
+            )
+            account_rows = cur.fetchall()
+
+            cur.execute(
+                """
+                SELECT transaction_id, account_id, merchant_name, merchant_category,
+                       amount_eur, currency, status, card_present,
+                       three_ds_authenticated, occurred_at
+                FROM transactions
+                ORDER BY occurred_at DESC;
+                """
+            )
+            tx_rows = cur.fetchall()
+
+    tx_by_account: dict[str, list[dict[str, Any]]] = {}
+    for t in tx_rows:
+        occ: datetime = t["occurred_at"]
+        tx_by_account.setdefault(t["account_id"], []).append(
+            {
+                "transaction_id": t["transaction_id"],
+                "merchant_name": t["merchant_name"],
+                "merchant_category": t["merchant_category"],
+                "amount_eur": float(t["amount_eur"]),
+                "currency": t["currency"],
+                "status": t["status"],
+                "card_present": bool(t["card_present"]),
+                "three_ds_authenticated": bool(t["three_ds_authenticated"]),
+                "occurred_at": occ.isoformat(),
+                "days_since_transaction": (now_utc - occ).days,
+            }
+        )
+
+    return [
+        {
+            "account_id": a["account_id"],
+            "customer_name": a["customer_name"],
+            "tier": a["tier"],
+            "account_age_days": (now_utc - a["account_created_at"]).days,
+            "risk_score": int(a["risk_score"]),
+            "disputes_last_90d": int(a["disputes_last_90d"]),
+            "kyc_verified": bool(a["kyc_verified"]),
+            "transactions": tx_by_account.get(a["account_id"], []),
+        }
+        for a in account_rows
+    ]

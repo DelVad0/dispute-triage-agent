@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>NovaPay · Ayuda</title>
+<meta name="description" content="Habla con NovaPay sobre cualquier cargo de tu cuenta.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131d4d'/%3E%3Cpath d='M9 23V9l14 14V9' fill='none' stroke='%23fff' stroke-width='3.6' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
+<script>
+  // Antes del primer pintado, para que no haya destello de tema.
+  try { const t = localStorage.getItem('novapay-theme'); if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+:root{
+  color-scheme:light dark;
+  --canvas:light-dark(#e8ebf5,#0b0e16);
+  --panel:light-dark(#ffffff,#141822);
+  --bubble:light-dark(#f0f2f9,#202635);
+  --mine:light-dark(#2b41d0,#3c52de);
+  --hover:light-dark(#f3f5fb,#1b202d);
+  --press:light-dark(#dde2f2,#1a1f2b);
+  --line:light-dark(#dfe3ee,#2a3040);
+  --line-strong:light-dark(#858c9d,#6b7385);
+  --ink:light-dark(#12162a,#eef0f7);
+  --muted:light-dark(#555c70,#a3abbc);
+  --accent:light-dark(#2b41d0,#a3b0ff);
+  --accent-soft:light-dark(#e6eafd,#232b50);
+  --btn:light-dark(#2b41d0,#4358e6);
+  --btn-hover:light-dark(#2033ae,#5468f0);
+  --warn:light-dark(#7a4e00,#f0c267);
+  --warn-soft:light-dark(#fdf0d2,#352a13);
+  --warn-dot:light-dark(#d98f0b,#f0b43c);
+  --ok:light-dark(#08694a,#62d5a8);
+  --ok-soft:light-dark(#e0f4eb,#14322a);
+  --bad:light-dark(#a81c3b,#ff98aa);
+  --mark:light-dark(#131d4d,#2f45d6);
+  --ease:cubic-bezier(.2,.75,.25,1);
+}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*,*::before,*::after{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh;background:var(--canvas);color:var(--ink);font:400 16px/1.5 "Hanken Grotesk",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+h1,h2,p,ul,ol{margin:0;padding:0}
+ul,ol{list-style:none}
+button,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg{flex:none;display:block}
+.ico{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sr{position:fixed;top:0;left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.num{font-variant-numeric:tabular-nums}
+
+/* Barra superior */
+.bar{display:flex;align-items:center;gap:8px;width:100%;max-width:1120px;margin-inline:auto;padding:12px 20px}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto;font-size:18px;font-weight:700;letter-spacing:-.02em;white-space:nowrap}
+.brand span span{font-weight:400;color:var(--muted)}
+.brand svg{width:32px;height:32px}
+.who{position:relative;display:flex;align-items:center;min-height:44px;border-radius:22px;background:var(--panel)}
+.who:hover{background:var(--hover)}
+.who:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.who i{position:absolute;left:6px;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-size:13px;font-style:normal;font-weight:700;line-height:1;pointer-events:none}
+.who svg{position:absolute;right:13px;width:16px;height:16px;pointer-events:none}
+.who select{appearance:none;min-height:44px;max-width:230px;padding:0 38px 0 47px;border:0;border-radius:22px;background:none;font-size:15px;font-weight:600;text-overflow:ellipsis;outline:0;cursor:pointer}
+.who option{background:var(--panel);color:var(--ink)}
+.bar-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:44px;min-height:44px;padding:0 14px;border:0;border-radius:22px;background:none;font-size:15px;font-weight:600;white-space:nowrap}
+.bar-btn:hover{background:var(--press)}
+.bar-btn.round{padding:0}
+.console{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;color:var(--muted);font-size:14px;font-weight:500;text-decoration:none;white-space:nowrap}
+.console:hover{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+
+/* Panel del chat */
+.panel{display:flex;flex-direction:column;width:100%;max-width:760px;margin:4px auto 20px;border-radius:24px;background:var(--panel);overflow:hidden}
+.log{position:relative;flex:1;overflow-y:auto;overscroll-behavior:contain;padding:28px 28px 12px;scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+.log:focus-visible{outline-offset:-2px;border-radius:24px 24px 0 0}
+.dock{padding:8px 20px 18px}
+
+/* Bienvenida */
+.hello{display:flex;flex-direction:column;justify-content:flex-end;min-height:100%;padding-bottom:12px}
+.hello h1{font-size:clamp(32px,6vw,44px);line-height:1.08;font-weight:700;letter-spacing:-.035em;text-wrap:balance}
+.hello>p{margin:12px 0 24px;max-width:44ch;color:var(--muted);font-size:17px}
+.hello h2,.sheet h2{font-size:15px;font-weight:600}
+.moves{margin:6px -12px 0}
+.moves li+li button::before{content:"";position:absolute;top:0;left:66px;right:12px;height:1px;background:var(--line)}
+.moves button{position:relative;display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:0 12px;width:100%;min-height:64px;padding:10px 12px;border:0;border-radius:14px;background:none;text-align:left}
+.moves button:hover{background:var(--hover)}
+.moves button:focus-visible{outline-offset:-2px}
+.moves button:hover::before,.moves li:hover+li button::before{opacity:0}
+.moves .logo{display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:var(--bubble);color:var(--accent);font-weight:700}
+.moves b{display:block;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.moves small{display:block;font-size:14px;color:var(--muted);line-height:1.4}
+.moves .amt{font-weight:600;white-space:nowrap}
+.moves .off{color:var(--muted);text-decoration:line-through}
+.ghost{height:44px;margin:10px 12px;border-radius:12px;background:var(--bubble);animation:breathe 1.3s ease-in-out infinite alternate}
+@keyframes breathe{to{opacity:.45}}
+
+/* Mensajes */
+.row{display:grid;grid-template-columns:32px minmax(0,1fr);gap:0 10px;margin-top:18px}
+.row:first-child{margin-top:0}
+.row.me{display:flex;justify-content:flex-end}
+.row.same{margin-top:6px}
+.row.same .face{visibility:hidden}
+.face{width:32px;height:32px;margin-top:6px}
+.say{justify-self:start;width:fit-content;max-width:min(100%,54ch);padding:11px 16px;border-radius:20px 20px 20px 6px;background:var(--bubble);overflow-wrap:anywhere}
+.me .say{max-width:min(84%,50ch);border-radius:20px 20px 6px 20px;background:var(--mine);color:#fff;white-space:pre-line}
+.say p+p,.say ul+p,.say p+ul{margin-top:.6em}
+.say ul{padding-left:1.1em;list-style:disc}
+.say b{font-weight:650}
+.under{grid-column:2;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:8px;padding-bottom:4px}
+.in{animation:in .34s var(--ease) both}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+
+/* Estado en directo */
+.live{align-items:center;transition:opacity .22s,transform .22s}
+.live .face{margin-top:0;animation:nod 1.8s ease-in-out infinite}
+@keyframes nod{50%{transform:scale(.9)}}
+.live.bye{opacity:0;transform:translateY(-4px)}
+.now{display:grid;align-items:center;min-height:44px}
+.now span{grid-area:1/1;justify-self:start;display:flex;align-items:center;gap:10px;font-weight:500;transition:opacity .38s ease,transform .38s var(--ease)}
+.now span::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--accent);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{transform:scale(.7);opacity:.45}50%{transform:scale(1.15);opacity:1}}
+.now em{font-style:normal;color:transparent;background:linear-gradient(100deg,var(--muted) 38%,var(--accent) 50%,var(--muted) 62%) 100% 0/260% 100%;-webkit-background-clip:text;background-clip:text;animation:sheen 2.1s linear infinite}
+@keyframes sheen{to{background-position:-60% 0}}
+.now .pre{opacity:0;transform:translateY(7px)}
+.now .gone{opacity:0;transform:translateY(-7px)}
+
+/* Pasos y revisión */
+.steps summary{display:inline-flex;align-items:center;gap:4px;min-height:32px;padding:0 6px;margin-left:-2px;border-radius:8px;color:var(--muted);font-size:13px;font-weight:500;cursor:pointer;list-style:none}
+.steps summary::-webkit-details-marker{display:none}
+.steps summary:hover{color:var(--ink)}
+.steps summary .ico{width:14px;height:14px;transition:transform .2s var(--ease)}
+.steps[open] summary .ico{transform:rotate(180deg)}
+.steps[open]{flex-basis:100%}
+.steps li{display:flex;align-items:center;gap:8px;padding:3px 6px;color:var(--muted);font-size:14px}
+.steps li .ico{width:15px;height:15px;color:var(--ok)}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:16px;background:var(--warn-soft);color:var(--warn);font-size:14px;font-weight:600;line-height:1.4}
+.pill::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--warn-dot);animation:pulse 2.2s ease-in-out infinite}
+.pill.done{background:var(--ok-soft);color:var(--ok)}
+.pill.done::before{background:currentColor;animation:none}
+.tiny{display:inline-flex;align-items:center;min-height:32px;color:var(--muted);font-size:13px;font-weight:500;text-decoration:none}
+.tiny:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+
+/* Confirmación */
+.ask{grid-column:2;max-width:54ch;padding:20px;border:1px solid var(--line);border-radius:20px;background:var(--panel)}
+.ask .top{display:flex;gap:16px;align-items:flex-start}
+.ask .top p{font-weight:500;overflow-wrap:anywhere}
+.card{position:relative;flex:none;width:92px;height:58px;border-radius:9px;background:#2b41d0;color:#fff;overflow:hidden}
+.card.premium{background:light-dark(#131d4d,#26326f)}
+.card.business{background:#0b5f56}
+.card::after{content:"";position:absolute;right:-22px;bottom:-34px;width:78px;height:78px;border-radius:50%;background:rgb(255 255 255/.13)}
+.card svg{position:absolute;left:9px;top:8px;width:15px;height:15px}
+.card small{position:absolute;left:9px;right:6px;bottom:6px;z-index:1;font-size:10px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pair{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.btn{flex:1 1 180px;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:48px;padding:8px 18px;border:0;border-radius:24px;background:var(--btn);color:#fff;font-weight:600;transition:background .15s}
+.btn:hover{background:var(--btn-hover)}
+.btn.quiet{background:none;box-shadow:inset 0 0 0 1.5px var(--line-strong);color:var(--ink)}
+.btn.quiet:hover{background:var(--hover)}
+.btn:disabled{cursor:progress}
+.btn:disabled:not(.busy){opacity:.5}
+.spin{width:16px;height:16px;border:2px solid color-mix(in srgb,currentColor 30%,transparent);border-top-color:currentColor;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
+.ask .fine{margin-top:12px;color:var(--muted);font-size:14px}
+.ask .err{margin-top:12px;color:var(--bad);font-size:14px;font-weight:500}
+.text-btn{padding:0;border:0;background:none;color:var(--accent);font-weight:600;text-underline-offset:3px}
+.text-btn:hover{text-decoration:underline}
+.oops .text-btn{display:block;min-height:32px;margin-top:4px}
+
+/* Movimiento elegido */
+.about{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 2px 10px}
+.about p{display:flex;align-items:center;gap:2px 8px;flex:1 1 100%;font-size:14px;color:var(--muted)}
+.about p span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.about p b{color:var(--ink);font-weight:600}
+.about p button{display:grid;place-items:center;width:32px;height:32px;margin-left:auto;border:0;border-radius:50%;background:none}
+.about p button:hover{background:var(--hover)}
+.about p button .ico{width:16px;height:16px}
+.chip{min-height:36px;padding:5px 14px;border:1px solid var(--line-strong);border-radius:18px;background:none;font-size:14px;font-weight:500}
+.chip:hover{background:var(--hover)}
+.chip[aria-pressed=true]{border-color:transparent;background:var(--accent-soft);color:var(--accent);font-weight:600}
+
+/* Redactor */
+.write{display:flex;align-items:flex-end;gap:4px;padding:5px;border:1.5px solid var(--line-strong);border-radius:28px;background:var(--panel);transition:border-color .15s,box-shadow .15s}
+.write:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.write textarea{flex:1;height:44px;max-height:168px;padding:10px 6px;border:0;background:none;outline:0;resize:none;line-height:24px;scrollbar-width:thin}
+.write textarea::placeholder{color:var(--muted);opacity:1}
+.write button{display:grid;place-items:center;flex:none;width:44px;height:44px;border:0;border-radius:50%;background:none}
+.write .list{color:var(--muted)}
+.write .list:hover{background:var(--hover);color:var(--ink)}
+.write .send{background:var(--btn);color:#fff;transition:background .15s,transform .15s}
+.write .send:hover{background:var(--btn-hover)}
+.write .send:active{transform:scale(.94)}
+.write .send:disabled{background:var(--bubble);color:var(--muted);cursor:default;transform:none}
+.hint{margin:8px 14px 0;color:var(--muted);font-size:14px}
+.hold{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;padding:14px 20px;border-radius:20px;background:var(--bubble);color:var(--muted);font-size:15px}
+.hold .text-btn{min-height:32px}
+
+/* Movimientos */
+.sheet{width:min(420px,100vw);max-width:none;height:100dvh;max-height:none;margin:0 0 0 auto;padding:24px 24px 32px;border:0;border-radius:24px 0 0 24px;background:var(--panel);color:var(--ink);overflow-y:auto}
+.sheet[open]{animation:side .3s var(--ease)}
+@keyframes side{from{transform:translateX(48px);opacity:0}}
+.sheet::backdrop{background:rgb(11 14 22/.45)}
+.sheet header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sheet h2{font-size:22px;font-weight:700;letter-spacing:-.02em}
+.sheet header+p{margin:4px 0 14px;color:var(--muted);font-size:15px}
+
+@media(max-width:820px){
+  .bar{flex-wrap:wrap;gap:4px 6px;padding:8px 12px 10px 16px}
+  .bar .who{order:3}
+  .bar .console{order:4;margin-left:auto}
+  .bar::after{content:"";order:2;flex:1 0 100%;height:0}
+  .panel{margin:0 auto;border-radius:24px 24px 0 0}
+  .log{padding:22px 16px 8px}
+  .dock{padding:8px 12px max(12px,env(safe-area-inset-bottom))}
+}
+@media(max-width:600px){
+  .more{display:none}
+  .bar{gap:2px 4px}
+  .bar .bar-btn{padding:0 10px}
+  .who select{max-width:190px;padding-right:32px}
+  .who svg{right:10px}
+  .bar .console{padding:0 4px;font-size:13px}
+  .row.same:has(.ask)>.face{display:none}
+  .row{grid-template-columns:26px minmax(0,1fr);gap:0 8px}
+  .face{width:26px;height:26px}
+  .ask{grid-column:1/-1;padding:16px}
+  .card{width:76px;height:48px}
+  .sheet{width:100vw;height:auto;max-height:82dvh;margin:auto 0 0;border-radius:24px 24px 0 0;padding:20px 20px max(24px,env(safe-area-inset-bottom))}
+  @keyframes side{from{transform:translateY(48px);opacity:0}}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+  .now em{color:var(--muted);background:none}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-logo" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="var(--mark)"/><path d="M9.500 23V9l13 14V9" fill="none" stroke="#fff" stroke-width="3.600" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-n" viewBox="0 0 16 16"><path d="M3 13.500v-11l10 11v-11" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9.500 6 6 6-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5.500M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 8.500h15m-3.500-3.500 3.500 3.500-3.500 3.500M20 15.500H5M8.500 12 5 15.500 8.500 19"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="bar">
+  <div class="brand"><svg aria-hidden="true"><use href="#i-logo"/></svg><span>NovaPay <span>Europe</span></span></div>
+  <div class="who"><i id="initials" aria-hidden="true"></i><select id="customer" aria-label="Cliente" disabled><option>Cargando…</option></select><svg class="ico" aria-hidden="true"><use href="#i-down"/></svg></div>
+  <button class="bar-btn" id="fresh" type="button" aria-label="Nueva conversación"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg><span>Nueva<span class="more"> conversación</span></span></button>
+  <a class="console" href="/">Consola Analista →</a>
+  <button class="bar-btn round" id="theme" type="button" aria-label="Cambiar entre tema claro y oscuro" title="Cambiar tema"><svg class="ico" aria-hidden="true"><use href="#i-theme"/></svg></button>
+</header>
+
+<main class="panel">
+  <div class="log" id="log" tabindex="0" role="region" aria-label="Conversación con NovaPay"></div>
+  <div class="dock">
+    <div class="about" id="about" hidden></div>
+    <form class="write" id="form">
+      <button class="list" id="openMoves" type="button" aria-label="Tus movimientos recientes" title="Tus movimientos recientes" aria-haspopup="dialog"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg></button>
+      <textarea id="text" rows="1" maxlength="4000" aria-label="Tu mensaje" aria-describedby="hint" placeholder="Escribe tu mensaje" enterkeyhint="send"></textarea>
+      <button class="send" id="send" type="submit" aria-label="Enviar" disabled><svg class="ico" aria-hidden="true"><use href="#i-up"/></svg></button>
+    </form>
+    <p class="hint" id="hint" role="status" hidden></p>
+    <div class="hold" id="hold" hidden></div>
+  </div>
+</main>
+
+<dialog class="sheet" id="sheet" aria-labelledby="sheetTitle">
+  <header><h2 id="sheetTitle">Tus movimientos recientes</h2><button class="bar-btn round" id="closeMoves" type="button" aria-label="Cerrar"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+  <p>Elige uno y te preparamos el mensaje.</p>
+  <div id="sheetList"></div>
+</dialog>
+<div class="sr" id="speak" role="status"></div>
+
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const log = $('log'), box = $('text');
+  const MIN = 10, STORE = 'novapay-chat', CONSOLE_STORE = 'novapay-runs';
+  const DWELL = 900, DWELL_END = 650, SILENCE = 90000, POLL = 4000;
+
+  /* ---------- DOM: todo el texto dinámico entra como nodo de texto, nunca como HTML ---------- */
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v === false || v === null || v === undefined) continue;
+      if (k.startsWith('on')) el[k] = v; else el.setAttribute(k, v === true ? '' : v);
+    }
+    el.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+    return el;
+  }
+  function icon(id, cls = 'ico') {
+    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), use = document.createElementNS(NS, 'use');
+    svg.setAttribute('class', cls); svg.setAttribute('aria-hidden', 'true'); use.setAttribute('href', '#i-' + id);
+    svg.append(use);
+    return svg;
+  }
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+
+  /* ---------- Formato ---------- */
+  const eur = n => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(Number(n) || 0);
+  function day(t) {
+    const d = t.occurred_at ? new Date(t.occurred_at) : new Date(Date.now() - (t.days_since_transaction || 0) * 864e5);
+    return d.toLocaleDateString('es-ES', { day: 'numeric', month: 'long', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+  }
+  const ago = t => t.days_since_transaction === 0 ? 'Hoy' : t.days_since_transaction === 1 ? 'Ayer' : day(t);
+
+  // El cliente no debe ver referencias internas (cláusulas, operaciones, cuentas) aunque vengan en la respuesta.
+  const REF = '(?:NP-[A-Z]{2,4}-\\d+(?:\\.\\d+)*|TXN-\\w+|ACC-\\w+|ticket-[0-9a-f]{6,})';
+  const REFS = `${REF}(?:(?:\\s*,\\s*|\\s+[ye]\\s+)${REF})*`;
+  const CLEAN = [
+    [new RegExp(`[ \\t]*[(\\[][^()\\[\\]]*${REF}[^()\\[\\]]*[)\\]]`, 'g'), ''],
+    [new RegExp(`,?[ \\t]*(?:conforme a|según|de acuerdo con|en virtud de)[ \\t]+(?:las?|nuestras?)[ \\t]+(?:cláusulas?|políticas?|normas?)[ \\t]+${REFS}`, 'gi'), ''],
+    [new RegExp(`[ \\t]*(?:(?:de[ \\t]+)?(?:las?[ \\t]+)?cláusulas?[ \\t]+|con[ \\t]+(?:el[ \\t]+|la[ \\t]+)?(?:identificador|referencia|código|id)[ \\t]+)?\`?${REFS}\`?`, 'gi'), ''],
+    [/[ \t]+([,.;:])/g, '$1'], [/(\d) (?=€)/g, '$1\u00a0'], [/[ \t]{2,}/g, ' ']
+  ];
+  const plain = s => CLEAN.reduce((t, [re, to]) => t.replace(re, to), String(s || '')).trim();
+
+  // Párrafos, viñetas y **negrita**; nada más.
+  function prose(text) {
+    const bold = s => s.split(/\*\*(.+?)\*\*/g).map((x, i) => i % 2 ? h('b', null, x) : x);
+    const out = [];
+    for (const line of text.split(/\n+/).map(s => s.trim()).filter(Boolean)) {
+      const li = line.match(/^(?:[-*•])\s+(.*)/);
+      if (!li) { out.push(h('p', null, bold(line))); continue; }
+      const last = out[out.length - 1];
+      const ul = last && last.tagName === 'UL' ? last : out[out.push(h('ul')) - 1];
+      ul.append(h('li', null, bold(li[1])));
+    }
+    return out;
+  }
+
+  // Los pasos ya hechos, con las palabras del cliente. Uno desconocido conserva su texto.
+  const STEP = {
+    __proto__: null, start: 'Lectura de tu mensaje', security: 'Controles de seguridad', followup: 'Consulta de tu expediente',
+    context: 'Búsqueda de la operación y sus coberturas', risk: 'Comprobaciones de seguridad de la cuenta', decision: 'Preparación de la respuesta',
+    tool_telemetry: 'Comprobación del dispositivo y la conexión', tool_credit: 'Gestión del abono provisional', tool_freeze: 'Consulta sobre tu tarjeta'
+  };
+  const stepName = (step, label) => STEP[step] || (step === 'resolve' ? (/fraude/i.test(label) ? 'Revisión de posible fraude' : 'Evaluación de tu solicitud') : label.replace(/…$/, ''));
+
+  /* ---------- Estado: una conversación por cliente ---------- */
+  const state = { accounts: [], id: null, talks: {}, failed: false };
+  const live = new WeakMap(); // Petición en curso de cada conversación; no se guarda.
+  try { const s = JSON.parse(sessionStorage.getItem(STORE)); if (s && s.talks) { state.id = s.id; state.talks = s.talks; } } catch (e) {}
+  // Una respuesta que se perdió al recargar se puede volver a pedir.
+  for (const t of Object.values(state.talks)) { const l = t.items[t.items.length - 1]; if (l && l.k === 'me' && !l.choice) t.items.push({ k: 'oops', text: l.text }); }
+
+  const save = () => { try { sessionStorage.setItem(STORE, JSON.stringify({ id: state.id, talks: state.talks })); } catch (e) {} };
+  const person = (id = state.id) => state.accounts.find(a => a.account_id === id);
+  const talk = () => state.talks[state.id] || (state.talks[state.id] = { thread: null, items: [] });
+  const shown = t => t === state.talks[state.id];
+  const held = t => t.items.some(i => i.k === 'ask') ? 'ask' : t.items.some(i => i.review === 'open') ? 'review' : '';
+  const first = a => a.customer_name.split(' ')[0];
+
+  async function call(url, body) {
+    const res = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) throw Object.assign(new Error('HTTP ' + res.status), { status: res.status });
+    return res.json();
+  }
+
+  /* ---------- Conversación ---------- */
+  const isMine = i => !!i && i.k === 'me';
+  function node(item, prev, t) {
+    if (item.k === 'me') return h('div', { class: 'row me' + (isMine(prev) ? ' same' : '') }, h('p', { class: 'say' }, item.text));
+    const row = h('div', { class: 'row' + (prev && !isMine(prev) ? ' same' : '') }, icon('logo', 'face'));
+    if (item.k === 'ask') { row.append(askCard(item, t)); return row; }
+    if (item.k === 'oops') {
+      row.append(h('div', { class: 'say oops' }, h('p', null, 'No hemos podido responderte. Puede ser la conexión; tu mensaje sigue aquí.'),
+        h('button', { class: 'text-btn', type: 'button', onclick: () => { if (live.has(t)) return; t.items.splice(t.items.indexOf(item), 1); paint(); ask(t, item.text); } }, 'Volver a intentarlo')));
+      return row;
+    }
+    row.append(h('div', { class: 'say' }, prose(item.text)));
+    const under = [];
+    if (item.review) under.push(h('span', { class: 'pill' + (item.review === 'done' ? ' done' : '') }, item.review === 'done' ? 'Revisión completada' : 'Un especialista está revisando tu caso'));
+    // rel=opener: la pestaña nueva hereda la sesión y la consola encuentra el caso en su historial.
+    if (item.review === 'open') under.push(h('a', { class: 'tiny', href: '/', target: '_blank', rel: 'opener' }, 'Abrir en Consola Analista →'));
+    if (item.steps && item.steps.length) under.push(h('details', { class: 'steps' }, h('summary', null, 'Ver pasos realizados', icon('down')), h('ul', null, item.steps.map(s => h('li', null, icon('check'), s)))));
+    if (under.length) row.append(h('div', { class: 'under' }, under));
+    return row;
+  }
+
+  function askCard(item, t) {
+    const a = person(Object.keys(state.talks).find(k => state.talks[k] === t)) || { customer_name: '', tier: '' };
+    const err = h('p', { class: 'err', role: 'alert', hidden: true });
+    const make = (yes, label) => h('button', { class: 'btn' + (yes ? '' : ' quiet'), type: 'button', onclick: e => choose(t, item, yes, label, e.currentTarget, err) }, label);
+    return h('section', { class: 'ask', 'aria-label': 'Confirmación sobre tu tarjeta' },
+      h('div', { class: 'top' },
+        h('div', { class: 'card ' + (['premium', 'business'].includes(a.tier) ? a.tier : ''), 'aria-hidden': 'true' }, icon('n', ''), h('small', null, a.customer_name)),
+        h('p', null, item.text)),
+      h('div', { class: 'pair' }, make(true, 'Sí, bloquear tarjeta'), make(false, 'No, mantener activa')),
+      err,
+      h('p', { class: 'fine' }, 'Tu reembolso sigue adelante elijas lo que elijas.'));
+  }
+
+  async function choose(t, item, confirmed, label, btn, err) {
+    if (live.has(t)) return;
+    live.set(t, {});
+    const pair = [...btn.parentElement.children];
+    pair.forEach(b => { b.disabled = true; });
+    btn.classList.add('busy'); btn.prepend(h('i', { class: 'spin' })); err.hidden = true;
+    const url = '/disputes/' + encodeURIComponent(t.thread);
+    let r, mine = true;
+    try {
+      try { r = await call(url + '/confirm-action', { confirmed }); }
+      catch (e) {
+        if (e.status !== 409) throw e;
+        r = await call(url); mine = false; // Ya se respondió en otra pestaña: vale lo que consta.
+      }
+    } catch (e) {
+      live.delete(t);
+      pair.forEach(b => { b.disabled = false; });
+      btn.classList.remove('busy'); btn.firstChild.remove();
+      err.textContent = 'No hemos podido guardar tu respuesta. Inténtalo de nuevo.'; err.hidden = false;
+      return;
+    }
+    live.delete(t);
+    t.items.splice(t.items.indexOf(item), 1);
+    if (shown(t)) paint();
+    if (mine) add(t, { k: 'me', text: label, choice: true });
+    await wait(mine ? 350 : 0);
+    add(t, { k: 'bot', text: reply(r) });
+    if (shown(t)) box.focus({ preventScroll: true });
+  }
+
+  const reply = r => plain(r.customer_response) || 'Hemos recibido tu mensaje.';
+
+  function add(t, item) {
+    const prev = t.items[t.items.length - 1];
+    t.items.push(item);
+    save();
+    if (!shown(t)) return;
+    const hello = log.querySelector('.hello');
+    if (hello) hello.remove();
+    const el = node(item, prev, t);
+    el.classList.add('in');
+    log.append(el);
+    toEnd(true, el);
+    if (item.k === 'bot' || item.k === 'ask') $('speak').textContent = item.text;
+    dock();
+  }
+  // Baja al final, salvo que el mensaje nuevo no quepa: entonces se empieza a leer por arriba.
+  const toEnd = (smooth = true, el) => log.scrollTo({ top: Math.min(log.scrollHeight - log.clientHeight, el ? el.offsetTop - 12 : Infinity), behavior: smooth && !matchMedia('(prefers-reduced-motion:reduce)').matches ? 'smooth' : 'auto' });
+
+  function paint() {
+    const a = person();
+    if (!a) return;
+    const t = talk();
+    log.replaceChildren(...(t.items.length ? t.items.map((i, n) => node(i, t.items[n - 1], t)) : [hello(a)]));
+    const l = live.get(t);
+    if (l && l.el) log.append(l.el);
+    dock();
+    if (t.items.length) toEnd(false); else log.scrollTop = 0;
+  }
+
+  function hello(a) {
+    return h('div', { class: 'hello' }, h('h1', null, `Hola, ${first(a)}. ¿Qué ha pasado?`),
+      h('p', null, 'Cuéntanoslo con tus palabras, o elige el movimiento y lo miramos ahora mismo.'),
+      a.transactions.length > 0 && h('h2', null, 'Tus movimientos recientes'), moves(a, 4));
+  }
+
+  /* ---------- Estado en directo ---------- */
+  function status(t) {
+    const now = h('div', { class: 'now' }), el = h('div', { class: 'row live in' }, icon('logo', 'face'), now);
+    const queue = [], steps = [];
+    let at = 0, timer = 0, dwell = DWELL, last = '', done = null;
+    const show = label => {
+      for (const old of now.children) { old.classList.add('gone'); setTimeout(() => old.remove(), 400); }
+      const next = h('span', { class: 'pre' }, h('em', null, label));
+      now.append(next);
+      next.offsetWidth; // Fija el punto de partida del fundido.
+      next.classList.remove('pre');
+      if (shown(t)) $('speak').textContent = label;
+      at = performance.now();
+    };
+    // Cada estado se queda en pantalla lo justo para leerse, aunque el servidor envíe varios de golpe.
+    const pump = () => {
+      if (timer) return;
+      if (!queue.length && !done) return;
+      timer = setTimeout(() => {
+        timer = 0;
+        if (queue.length) { show(queue.shift()); pump(); } else if (done) done();
+      }, at ? Math.max(0, at + dwell - performance.now()) : 0);
+    };
+    return {
+      el, steps,
+      push(step, raw) {
+        const label = plain(raw).replace(/\.{3}$/, '…');
+        if (!label || label === last) return;
+        last = label;
+        const name = stepName(step, label);
+        if (!steps.includes(name)) steps.push(name);
+        queue.push(label); pump();
+      },
+      finish: () => new Promise(r => { dwell = DWELL_END; clearTimeout(timer); timer = 0; done = r; pump(); }),
+      async leave() { clearTimeout(timer); if (el.isConnected) { el.classList.remove('in'); el.classList.add('bye'); await wait(220); } el.remove(); }
+    };
+  }
+
+  async function stream(body, ctrl, onStatus) {
+    let quiet;
+    const alive = () => { clearTimeout(quiet); quiet = setTimeout(() => ctrl.abort(), SILENCE); };
+    alive();
+    try {
+      const res = await fetch('/disputes/triage/stream', { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body) });
+      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        alive();
+        buf += done ? dec.decode() + '\n\n' : dec.decode(value, { stream: true });
+        const blocks = buf.split(/\r?\n\r?\n/);
+        buf = blocks.pop();
+        for (const b of blocks) {
+          let event = 'message'; const data = [];
+          for (const line of b.split(/\r?\n/)) {
+            if (line.startsWith('event:')) event = line.slice(6).trim();
+            else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+          }
+          if (!data.length) continue;
+          const d = JSON.parse(data.join('\n'));
+          if (event === 'status') onStatus(d);
+          else if (event === 'result') { reader.cancel().catch(() => {}); return d; }
+          else if (event === 'error') throw new Error(d.detail);
+        }
+        if (done) throw new Error('La respuesta terminó sin resultado');
+      }
+    } finally { clearTimeout(quiet); }
+  }
+
+  async function ask(t, text) {
+    const accountId = Object.keys(state.talks).find(k => state.talks[k] === t), ctrl = new AbortController(), s = status(t);
+    live.set(t, { ctrl, el: s.el });
+    s.push('start', 'Analizando tu mensaje…');
+    if (shown(t)) { log.append(s.el); toEnd(); }
+    dock();
+    let r = null;
+    try {
+      // El servidor pide 10 caracteres; un «gracias» en mitad del chat también es un mensaje válido.
+      r = await stream({ account_id: accountId, ticket_text: text.padEnd(MIN), thread_id: t.thread }, ctrl, d => s.push(d.step, d.label));
+      if (shown(t) && !document.hidden) await s.finish();
+    } catch (e) { if (!ctrl.dropped) console.warn('NovaPay chat:', e); }
+    await s.leave();
+    live.delete(t);
+    if (ctrl.dropped) return;
+    if (!r) { add(t, { k: 'oops', text }); return; }
+    t.thread = r.thread_id;
+    const review = r.requires_human_review === true;
+    if (review) handOver(accountId, text, r);
+    add(t, { k: 'bot', text: reply(r), steps: s.steps, ...(review && { review: 'open' }) });
+    if (r.requires_user_confirmation === true && r.pending_action) {
+      await wait(280);
+      if (state.talks[accountId] === t) add(t, { k: 'ask', text: plain(r.pending_action.question) || '¿Quieres que bloqueemos tu tarjeta y te enviemos una nueva?' });
+    }
+  }
+
+  // Deja el caso en el historial de la consola (misma sesión del navegador) para poder resolverlo como analista.
+  function handOver(accountId, text, response) {
+    try {
+      const runs = JSON.parse(sessionStorage.getItem(CONSOLE_STORE)) || [];
+      runs.unshift({ account_id: accountId, ticket_text: text, thread_id: null, customer: person(accountId).customer_name, at: Date.now(), response });
+      sessionStorage.setItem(CONSOLE_STORE, JSON.stringify(runs.slice(0, 20)));
+    } catch (e) {}
+  }
+
+  // Cuando el especialista decide, la respuesta llega sola al chat.
+  let polling = false;
+  async function checkReviews() {
+    if (polling || document.hidden) return;
+    polling = true;
+    for (const t of Object.values(state.talks)) {
+      const item = t.items.find(i => i.review === 'open');
+      if (!item) continue;
+      let r = null;
+      try { r = await call('/disputes/' + encodeURIComponent(t.thread)); }
+      catch (e) { if (e.status !== 404) continue; }
+      if (r && r.requires_human_review) continue;
+      item.review = 'done';
+      save();
+      if (shown(t)) paint();
+      if (r && r.review_status === 'RESOLVED_BY_HUMAN' && Object.values(state.talks).includes(t)) add(t, { k: 'bot', text: reply(r) });
+    }
+    polling = false;
+  }
+  setInterval(checkReviews, POLL);
+  document.addEventListener('visibilitychange', checkReviews);
+
+  /* ---------- Movimientos ---------- */
+  const STATUS = { __proto__: null, pending: 'Pendiente', refunded: 'Devuelto', disputed: 'En reclamación', chargeback_lost: 'Reclamación cerrada' };
+  function moves(a, max) {
+    if (!a.transactions.length) return h('p', { class: 'hint' }, 'Todavía no tienes movimientos.');
+    return h('ul', { class: 'moves' }, a.transactions.slice(0, max).map(t => h('li', null,
+      h('button', { type: 'button', onclick: () => pick(t, a) },
+        h('span', { class: 'logo', 'aria-hidden': 'true' }, (t.merchant_name || '?').charAt(0).toUpperCase()),
+        h('span', null, h('b', null, t.merchant_name), h('small', null, [ago(t), STATUS[t.status]].filter(Boolean).join(' · '))),
+        h('span', { class: 'amt num' + (t.status === 'refunded' ? ' off' : '') }, eur(t.amount_eur))))));
+  }
+
+  const REASON = {
+    twice: ['Me lo han cobrado dos veces', (e, m, d) => `Me han cobrado dos veces ${e} en ${m} el ${d}. ¿Me podéis devolver el duplicado?`],
+    unknown: ['No lo reconozco', (e, m, d) => `No reconozco el cargo de ${e} en ${m} del ${d}. Yo no he hecho esa compra.`],
+    cancelled: ['Ya lo había cancelado', (e, m, d) => `Cancelé mi suscripción a ${m} y aun así me han cobrado ${e} el ${d}. Quiero que me lo devolváis.`],
+    missing: ['No me ha llegado', (e, m, d) => `El pedido de ${e} que hice en ${m} el ${d} no me ha llegado y la tienda no me responde.`],
+    waiting: ['Sigue pendiente', (e, m) => `Veo un cargo pendiente de ${e} en ${m}. ¿Lo podéis cancelar?`],
+    refund: ['No veo la devolución', (e, m) => `No veo en mi cuenta la devolución de ${e} de ${m}. ¿Qué ha pasado?`],
+    claim: ['¿Cómo va mi reclamación?', (e, m) => `¿Cómo va mi reclamación por el cargo de ${e} de ${m}?`]
+  };
+  function reasons(t, a) {
+    if (t.status === 'pending') return ['waiting', 'unknown'];
+    if (t.status === 'refunded') return ['refund'];
+    if (t.status === 'disputed' || t.status === 'chargeback_lost') return ['claim'];
+    const twin = a.transactions.some(x => x !== t && x.merchant_name === t.merchant_name && x.amount_eur === t.amount_eur);
+    return [twin && 'twice', t.merchant_category === 'subscription' && 'cancelled', 'unknown', t.merchant_category === 'ecommerce' && !t.card_present && 'missing'].filter(Boolean);
+  }
+
+  let draft = null; // { tx, list, reason, text }: mensaje preparado a partir de un movimiento.
+  function pick(t, a) {
+    $('sheet').close();
+    if (held(talk())) { dock(); return; }
+    const own = box.value.trim();
+    if (own && (!draft || draft.text !== box.value)) {
+      // Lo que ha escrito la persona se respeta: solo se añade el dato.
+      box.value = `${own}${/[.!?…]$/.test(own) ? '' : '.'} Es el cargo de ${eur(t.amount_eur)} en ${t.merchant_name} del ${day(t)}.`.slice(0, 4000);
+      draft = null;
+    } else {
+      const list = reasons(t, a);
+      draft = { tx: t, list, reason: list[0] };
+      write();
+    }
+    about(); grow(); dock();
+    box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+  }
+  function write() { draft.text = box.value = REASON[draft.reason][1](eur(draft.tx.amount_eur), draft.tx.merchant_name, day(draft.tx)); }
+  function about() {
+    const el = $('about');
+    el.hidden = !draft;
+    if (!draft) { el.replaceChildren(); return; }
+    el.replaceChildren(
+      h('p', null, h('span', null, h('b', null, draft.tx.merchant_name), ' · ', eur(draft.tx.amount_eur)),
+        h('button', { type: 'button', 'aria-label': 'Quitar este movimiento', onclick: () => { if (box.value === draft.text) box.value = ''; draft = null; about(); grow(); dock(); box.focus(); } }, icon('close'))),
+      ...(draft.list.length < 2 ? [] : draft.list.map(k => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(k === draft.reason), onclick: () => {
+        const n = draft.list.indexOf(k);
+        draft.reason = k; write(); about(); grow(); dock();
+        el.querySelectorAll('.chip')[n].focus();
+      } }, REASON[k][0]))));
+  }
+
+  /* ---------- Redactor ---------- */
+  function grow() { box.style.height = '44px'; box.style.height = Math.min(box.scrollHeight, 168) + 'px'; }
+  function hint(text) { $('hint').textContent = text || ''; $('hint').hidden = !text; }
+  function dock() {
+    const t = state.id && person() ? talk() : null, why = t ? held(t) : '';
+    $('send').disabled = !t || live.has(t) || !box.value.trim();
+    $('openMoves').disabled = !t;
+    $('form').hidden = !!why;
+    $('about').hidden = !!why || !draft;
+    $('hold').hidden = !why;
+    if (why) {
+      hint('');
+      $('hold').replaceChildren(why === 'ask' ? 'Elige una de las dos opciones para continuar.' : 'Te responderemos aquí en cuanto termine la revisión.',
+        ...(why === 'review' ? [h('button', { class: 'text-btn', type: 'button', onclick: restart }, 'Empezar otra conversación')] : []));
+    }
+  }
+  function send() {
+    const t = person() && talk(), text = box.value.trim();
+    if (!t || !text || live.has(t) || held(t)) return;
+    if (!t.thread && text.length < MIN) { hint('Cuéntanos un poco más: qué ha pasado y con qué cargo.'); return; }
+    box.value = ''; draft = null;
+    about(); grow(); hint('');
+    // Un mensaje nuevo sustituye al aviso de error anterior.
+    if (t.items.some(i => i.k === 'oops')) { t.items = t.items.filter(i => i.k !== 'oops'); paint(); }
+    add(t, { k: 'me', text });
+    ask(t, text);
+  }
+  function restart() {
+    if (!person()) return;
+    const l = live.get(talk());
+    if (l && l.ctrl) { l.ctrl.dropped = true; l.ctrl.abort(); }
+    state.talks[state.id] = { thread: null, items: [] };
+    box.value = ''; draft = null;
+    save(); about(); grow(); hint(''); paint();
+    box.focus();
+  }
+
+  /* ---------- Clientes ---------- */
+  function choosePerson(id) {
+    state.id = id;
+    const a = person();
+    $('customer').value = id;
+    $('initials').textContent = a.customer_name.split(/\s+/).slice(0, 2).map(w => w.charAt(0)).join('').toUpperCase();
+    box.value = ''; draft = null;
+    save(); about(); grow(); hint(''); paint();
+    checkReviews();
+  }
+  async function load() {
+    log.replaceChildren(h('div', { class: 'hello', 'aria-busy': 'true' }, h('div', { class: 'ghost' }), h('div', { class: 'ghost' }), h('div', { class: 'ghost' })));
+    try {
+      const list = (await call('/demo/accounts')).accounts;
+      if (!list.length) throw new Error('Sin clientes');
+      state.accounts = list.map(a => ({ ...a, transactions: a.transactions || [] }));
+    } catch (e) {
+      log.replaceChildren(h('div', { class: 'hello' }, h('h1', null, 'Ahora mismo no podemos atenderte.'), h('p', null, 'No hemos podido cargar tu cuenta. Comprueba la conexión y vuelve a intentarlo.'),
+        h('div', { class: 'pair', style: 'margin-top:0' }, h('button', { class: 'btn', style: 'flex:none', type: 'button', onclick: load }, 'Volver a intentarlo'))));
+      return;
+    }
+    $('customer').replaceChildren(...state.accounts.map(a => h('option', { value: a.account_id }, a.customer_name)));
+    $('customer').disabled = false;
+    choosePerson(person() ? state.id : state.accounts[0].account_id);
+  }
+
+  /* ---------- Eventos ---------- */
+  $('form').onsubmit = e => { e.preventDefault(); send(); };
+  box.oninput = () => { grow(); hint(''); dock(); };
+  box.onkeydown = e => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || matchMedia('(pointer:coarse)').matches) return;
+    e.preventDefault(); send();
+  };
+  $('customer').onchange = e => choosePerson(e.target.value);
+  $('fresh').onclick = restart;
+  $('openMoves').onclick = () => { $('sheetList').replaceChildren(moves(person())); $('sheet').showModal(); };
+  $('closeMoves').onclick = () => $('sheet').close();
+  $('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').close(); };
+  $('theme').onclick = () => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches;
+    root.dataset.theme = dark ? 'light' : 'dark';
+    try { localStorage.setItem('novapay-theme', root.dataset.theme); } catch (e) {}
+  };
+
+  dock();
+  load();
+}
+</script>
+</body>
+</html>

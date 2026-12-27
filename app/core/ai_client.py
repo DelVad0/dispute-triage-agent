@@ -10,6 +10,7 @@ Architectural rationale (Hexagonal / SOLID):
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Literal, TypeVar
@@ -165,6 +166,152 @@ class AIClient:
                 )
 
             return parsed
+
+    def run_with_tools(
+        self,
+        prompt_name: str,
+        variables: dict[str, Any],
+        response_schema: type[T],
+        tool_declarations: list[types.FunctionDeclaration],
+        tool_handlers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]],
+        max_tool_steps: int = 3,
+        trace_metadata: dict[str, Any] | None = None,
+    ) -> tuple[T, list[dict[str, Any]]]:
+        """Run a bounded Vertex AI function-calling loop (max_tool_steps) and finish with structured Pydantic output.
+
+        Why two clean phases?
+        - Phase 1 (0..max_tool_steps): model may invoke declared tools (traced in Langfuse as `as_type="tool"`).
+        - Phase 2: once the model stops calling tools (or hits `max_tool_steps`), force strict JSON
+          matching `response_schema` so downstream code always receives a validated Pydantic object.
+        """
+        prompt = self.load_prompt(prompt_name)
+        user_message = prompt.render_user(variables)
+        model_name = prompt.model or self.settings.llm_model
+
+        thinking_config = (
+            types.ThinkingConfig(thinking_level=prompt.thinking_level)
+            if prompt.thinking_level is not None
+            else None
+        )
+        tool_config = types.Tool(function_declarations=tool_declarations)
+
+        contents: list[types.Content] = [
+            types.Content(role="user", parts=[types.Part(text=user_message)])
+        ]
+        tools_called: list[dict[str, Any]] = []
+        final_response = None
+
+        # Combined tool-calling + structured-JSON loop: when the model finishes
+        # calling tools, its final turn is ALREADY valid JSON matching response_schema,
+        # eliminating an extra LLM round-trip.
+        obs_metadata = {
+            "prompt_id": prompt.id,
+            "prompt_version": prompt.version,
+            "prompt_file": f"{prompt_name}.yaml",
+            **(trace_metadata or {}),
+        }
+        model_params: dict[str, Any] = {"temperature": prompt.temperature}
+        if prompt.thinking_level is not None:
+            model_params["thinking_level"] = prompt.thinking_level
+
+        obs_ctx = (
+            self._langfuse.start_as_current_observation(
+                name=f"{prompt.id}_v{prompt.version}",
+                as_type="generation",
+                model=model_name,
+                model_parameters=model_params,
+                input={"system": prompt.system, "user": user_message},
+                metadata=obs_metadata,
+                version=prompt.version,
+            )
+            if self._langfuse is not None
+            else nullcontext(None)
+        )
+
+        total_input_tokens = 0
+        total_output_tokens = 0
+        total_reasoning_tokens = 0
+
+        with obs_ctx as generation:
+            for step in range(max_tool_steps + 1):
+                allow_tools = step < max_tool_steps
+                response = self._genai.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=prompt.system,
+                        temperature=prompt.temperature,
+                        thinking_config=thinking_config,
+                        tools=[tool_config] if allow_tools else None,
+                        response_mime_type="application/json",
+                        response_schema=response_schema,
+                    ),
+                )
+                usage = getattr(response, "usage_metadata", None)
+                if usage is not None:
+                    total_input_tokens += getattr(usage, "prompt_token_count", 0) or 0
+                    total_output_tokens += getattr(usage, "candidates_token_count", 0) or 0
+                    total_reasoning_tokens += getattr(usage, "thoughts_token_count", 0) or 0
+
+                fn_calls = (getattr(response, "function_calls", None) or []) if allow_tools else []
+                if not fn_calls:
+                    final_response = response
+                    break
+
+                if response.candidates and response.candidates[0].content:
+                    contents.append(response.candidates[0].content)
+
+                fn_response_parts: list[types.Part] = []
+                for fc in fn_calls:
+                    fn_name = fc.name
+                    fn_args = dict(fc.args or {})
+                    handler = tool_handlers.get(fn_name)
+
+                    tool_obs_ctx = (
+                        self._langfuse.start_as_current_observation(
+                            name=f"tool:{fn_name}",
+                            as_type="tool",
+                            input=fn_args,
+                            metadata={"step": step + 1, **(trace_metadata or {})},
+                        )
+                        if self._langfuse is not None
+                        else nullcontext(None)
+                    )
+                    with tool_obs_ctx as tool_span:
+                        result = (
+                            {"error": f"Unknown tool: {fn_name}"}
+                            if handler is None
+                            else handler(fn_args)
+                        )
+                        if tool_span is not None:
+                            tool_span.update(output=result)
+
+                    tools_called.append(
+                        {"name": fn_name, "args": fn_args, "result": result}
+                    )
+                    fn_response_parts.append(
+                        types.Part.from_function_response(name=fn_name, response=result)
+                    )
+
+                contents.append(types.Content(role="user", parts=fn_response_parts))
+
+            assert final_response is not None and final_response.text is not None
+            parsed = response_schema.model_validate_json(final_response.text)
+
+            if generation is not None:
+                usage_details: dict[str, int] = {
+                    "input": total_input_tokens,
+                    "output": total_output_tokens,
+                }
+                if total_reasoning_tokens:
+                    usage_details["reasoning"] = total_reasoning_tokens
+                generation.update(
+                    output=parsed.model_dump(mode="json"),
+                    usage_details=usage_details,
+                    metadata={**obs_metadata, "tools_called_count": len(tools_called)},
+                )
+
+        return parsed, tools_called
 
     def start_trace(
         self,

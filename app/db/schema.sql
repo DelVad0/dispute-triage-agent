@@ -65,3 +65,45 @@ CREATE INDEX IF NOT EXISTS idx_policy_chunks_embedding
 
 CREATE INDEX IF NOT EXISTS idx_policy_chunks_category
     ON policy_chunks (category);
+
+-- -----------------------------------------------------------------------------
+-- 4. Customer Memories (Long-Term cross-thread episodic memory per account)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS customer_memories (
+    id             BIGSERIAL PRIMARY KEY,
+    account_id     TEXT NOT NULL REFERENCES accounts(account_id),
+    thread_id      TEXT NOT NULL,
+    transaction_id TEXT,
+    decision       TEXT NOT NULL,
+    decided_by     TEXT NOT NULL,
+    summary        TEXT NOT NULL,
+    analyst_notes  TEXT,
+    embedding      vector(768),
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_customer_memories_account_created
+    ON customer_memories (account_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_customer_memories_embedding
+    ON customer_memories USING hnsw (embedding vector_cosine_ops);
+
+-- -----------------------------------------------------------------------------
+-- 5. Dispute Actions (Auditable side-effects executed by agent tools & HITL)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS dispute_actions (
+    id             BIGSERIAL PRIMARY KEY,
+    account_id     TEXT NOT NULL REFERENCES accounts(account_id),
+    thread_id      TEXT NOT NULL,
+    transaction_id TEXT,
+    action_type    TEXT NOT NULL CHECK (
+        action_type IN ('ISSUE_PROVISIONAL_CREDIT', 'FREEZE_CARD', 'FREEZE_CARD_DECLINED')
+    ),
+    amount_eur     NUMERIC(10, 2),
+    clause_id      TEXT,
+    reason         TEXT NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_dispute_actions_account_created
+    ON dispute_actions (account_id, created_at DESC);

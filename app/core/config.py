@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     langfuse_secret_key: str | None = None
     langfuse_base_url: str = "https://cloud.langfuse.com"
 
+    # Per-IP sliding-window rate limiting for triage endpoints
+    rate_limit_per_minute: int = 15
+    rate_limit_window_seconds: int = 60
+
     @property
     def langfuse_enabled(self) -> bool:
         return bool(self.langfuse_public_key and self.langfuse_secret_key)
