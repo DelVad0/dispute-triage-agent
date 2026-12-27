@@ -1,0 +1,18 @@
+# Never copy secrets or local virtualenvs into the Docker image
+.env
+.env.*
+.venv/
+.git/
+.gitignore
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+
+# Local dev / test / eval artifacts not needed at runtime
+tests/
+evals/
+data/
+assets/
+docker-compose.yml
+README.md

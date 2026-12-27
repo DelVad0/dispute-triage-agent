@@ -1,0 +1,67 @@
+-- =============================================================================
+-- NovaPay Dispute & Fraud Triage Agent - Database Schema
+-- PostgreSQL 16 + pgvector
+-- =============================================================================
+
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- -----------------------------------------------------------------------------
+-- 1. Accounts (core banking / risk profile)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS accounts (
+    account_id         TEXT PRIMARY KEY,
+    customer_name      TEXT NOT NULL,
+    tier               TEXT NOT NULL CHECK (tier IN ('standard', 'premium', 'business')),
+    account_created_at TIMESTAMPTZ NOT NULL,
+    risk_score         INTEGER NOT NULL CHECK (risk_score BETWEEN 0 AND 100),
+    disputes_last_90d  INTEGER NOT NULL DEFAULT 0 CHECK (disputes_last_90d >= 0),
+    kyc_verified       BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- -----------------------------------------------------------------------------
+-- 2. Transactions (card & payment ledger)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS transactions (
+    transaction_id         TEXT PRIMARY KEY,
+    account_id             TEXT NOT NULL REFERENCES accounts(account_id),
+    merchant_name          TEXT NOT NULL,
+    merchant_category      TEXT NOT NULL,
+    amount_eur             NUMERIC(10, 2) NOT NULL CHECK (amount_eur > 0),
+    currency               TEXT NOT NULL DEFAULT 'EUR',
+    status                 TEXT NOT NULL CHECK (status IN ('settled', 'pending', 'refunded', 'disputed', 'chargeback_lost')),
+    card_present           BOOLEAN NOT NULL,
+    three_ds_authenticated BOOLEAN NOT NULL,
+    occurred_at            TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_account_id
+    ON transactions (account_id);
+
+-- -----------------------------------------------------------------------------
+-- 3. Policy Chunks (Hybrid RAG: pgvector semantic + tsvector lexical)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS policy_chunks (
+    id            BIGSERIAL PRIMARY KEY,
+    doc_name      TEXT NOT NULL,
+    clause_id     TEXT NOT NULL,
+    section_title TEXT NOT NULL,
+    category      TEXT NOT NULL,
+    page_number   INTEGER NOT NULL CHECK (page_number > 0),
+    content       TEXT NOT NULL,
+    embedding     vector(768),
+    search_tsv    tsvector GENERATED ALWAYS AS (
+        to_tsvector(
+            'spanish',
+            coalesce(clause_id, '') || ' ' || coalesce(section_title, '') || ' ' || content
+        )
+    ) STORED
+);
+
+CREATE INDEX IF NOT EXISTS idx_policy_chunks_tsv
+    ON policy_chunks USING gin (search_tsv);
+
+CREATE INDEX IF NOT EXISTS idx_policy_chunks_embedding
+    ON policy_chunks USING hnsw (embedding vector_cosine_ops);
+
+CREATE INDEX IF NOT EXISTS idx_policy_chunks_category
+    ON policy_chunks (category);

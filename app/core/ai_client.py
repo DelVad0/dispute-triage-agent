@@ -1,0 +1,213 @@
+"""Decoupled AIClient wrapper: YAML prompts + Vertex AI structured output + Langfuse v5 tracing.
+
+Architectural rationale (Hexagonal / SOLID):
+- Business logic and LangGraph nodes never import Google GenAI, PyYAML, or Langfuse directly.
+- Prompts live as versioned `.yaml` files validated with Pydantic at load time.
+- Every LLM call is automatically traced to Langfuse with prompt_id, prompt_version,
+  model parameters, and exact token usage from Vertex AI.
+"""
+
+from __future__ import annotations
+
+import re
+from contextlib import nullcontext
+from pathlib import Path
+from typing import Any, Literal, TypeVar
+
+import yaml
+from google import genai
+from google.genai import types
+from langfuse import Langfuse
+from pydantic import BaseModel, Field
+
+from app.core.config import Settings, get_settings
+
+T = TypeVar("T", bound=BaseModel)
+
+PROMPTS_DIR = Path("prompts")
+PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
+
+
+class PromptTemplate(BaseModel):
+    """Schema validating every `.yaml` prompt file before it can be used."""
+
+    id: str
+    version: str
+    model: str
+    temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    thinking_level: Literal["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"] | None = None
+    system: str
+    user: str
+
+    def render_user(self, variables: dict[str, Any]) -> str:
+        """Substitute `{{ var }}` placeholders, failing fast if any variable is missing."""
+        required = set(PLACEHOLDER_RE.findall(self.user))
+        missing = required - set(variables.keys())
+        if missing:
+            raise ValueError(
+                f"Prompt '{self.id}' v{self.version} missing required variables: {sorted(missing)}"
+            )
+
+        def _replace(match: re.Match[str]) -> str:
+            key = match.group(1)
+            return str(variables[key])
+
+        return PLACEHOLDER_RE.sub(_replace, self.user)
+
+
+class AIClient:
+    """Centralized AI gateway for structured LLM calls and Langfuse observability."""
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        prompts_dir: Path = PROMPTS_DIR,
+    ) -> None:
+        self.settings = settings or get_settings()
+        self.prompts_dir = prompts_dir
+        self._prompt_cache: dict[str, PromptTemplate] = {}
+
+        self._genai = genai.Client(
+            vertexai=True,
+            project=self.settings.gcp_project_id,
+            location=self.settings.gcp_location,
+        )
+
+        self._langfuse: Langfuse | None = None
+        if self.settings.langfuse_enabled:
+            self._langfuse = Langfuse(
+                public_key=self.settings.langfuse_public_key,
+                secret_key=self.settings.langfuse_secret_key,
+                base_url=self.settings.langfuse_base_url,
+            )
+
+    def load_prompt(self, prompt_name: str) -> PromptTemplate:
+        """Load and Pydantic-validate `prompts/<prompt_name>.yaml` (cached in memory)."""
+        if prompt_name not in self._prompt_cache:
+            path = self.prompts_dir / f"{prompt_name}.yaml"
+            if not path.exists():
+                raise FileNotFoundError(f"Prompt file not found: {path.resolve()}")
+            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+            self._prompt_cache[prompt_name] = PromptTemplate.model_validate(raw)
+        return self._prompt_cache[prompt_name]
+
+    def run_structured(
+        self,
+        prompt_name: str,
+        variables: dict[str, Any],
+        response_schema: type[T],
+        trace_metadata: dict[str, Any] | None = None,
+    ) -> T:
+        """Execute a versioned prompt against Vertex AI and return a validated Pydantic object."""
+        prompt = self.load_prompt(prompt_name)
+        user_message = prompt.render_user(variables)
+        model_name = prompt.model or self.settings.llm_model
+
+        obs_metadata = {
+            "prompt_id": prompt.id,
+            "prompt_version": prompt.version,
+            "prompt_file": f"{prompt_name}.yaml",
+            **(trace_metadata or {}),
+        }
+
+        model_params: dict[str, Any] = {"temperature": prompt.temperature}
+        if prompt.thinking_level is not None:
+            model_params["thinking_level"] = prompt.thinking_level
+
+        obs_ctx = (
+            self._langfuse.start_as_current_observation(
+                name=f"{prompt.id}_v{prompt.version}",
+                as_type="generation",
+                model=model_name,
+                model_parameters=model_params,
+                input={"system": prompt.system, "user": user_message},
+                metadata=obs_metadata,
+                version=prompt.version,
+            )
+            if self._langfuse is not None
+            else nullcontext(None)
+        )
+
+        thinking_config = (
+            types.ThinkingConfig(thinking_level=prompt.thinking_level)
+            if prompt.thinking_level is not None
+            else None
+        )
+
+        with obs_ctx as generation:
+            response = self._genai.models.generate_content(
+                model=model_name,
+                contents=user_message,
+                config=types.GenerateContentConfig(
+                    system_instruction=prompt.system,
+                    temperature=prompt.temperature,
+                    thinking_config=thinking_config,
+                    response_mime_type="application/json",
+                    response_schema=response_schema,
+                ),
+            )
+            parsed = response_schema.model_validate_json(response.text)
+
+            if generation is not None:
+                usage = getattr(response, "usage_metadata", None)
+                usage_details = None
+                if usage is not None:
+                    usage_details = {
+                        "input": getattr(usage, "prompt_token_count", 0) or 0,
+                        "output": getattr(usage, "candidates_token_count", 0) or 0,
+                    }
+                    thoughts = getattr(usage, "thoughts_token_count", None)
+                    if thoughts:
+                        usage_details["reasoning"] = thoughts
+                generation.update(
+                    output=parsed.model_dump(mode="json"),
+                    usage_details=usage_details,
+                )
+
+            return parsed
+
+    def start_trace(
+        self,
+        name: str,
+        input_data: Any = None,
+        metadata: dict[str, Any] | None = None,
+    ):
+        """Open a parent Langfuse span so nested LLM calls appear under one trace."""
+        if self._langfuse is None:
+            return nullcontext(None)
+        return self._langfuse.start_as_current_observation(
+            name=name,
+            as_type="agent",
+            input=input_data,
+            metadata=metadata,
+        )
+
+    def flush(self) -> None:
+        """Flush buffered Langfuse telemetry (useful in CLI scripts and eval runs)."""
+        if self._langfuse is not None:
+            self._langfuse.flush()
+
+
+if __name__ == "__main__":
+    from typing import Literal
+
+    class TicketExtraction(BaseModel):
+        transaction_id: str | None = None
+        dispute_category: Literal["fraud", "duplicate", "merchandise", "risk", "other"]
+        search_query: str
+        prompt_injection_detected: bool
+        injection_reason: str | None = None
+
+    client = AIClient()
+    print("Langfuse enabled:", client.settings.langfuse_enabled)
+    result = client.run_structured(
+        prompt_name="extract_v1",
+        variables={
+            "ticket_text": "Hola, me han cobrado dos veces 64,90€ en Zara Online (TXN-9002) el mismo día, quiero que me devuelvan el duplicado."
+        },
+        response_schema=TicketExtraction,
+        trace_metadata={"env": "local_smoke_test"},
+    )
+    print("Structured output:", result.model_dump_json(indent=2))
+    client.flush()
+    print("Done! Check Langfuse UI if keys are configured.")
