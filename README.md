@@ -45,6 +45,26 @@ Evaluated end-to-end against **20 realistic & adversarial tickets** (zero intern
 | **Adversarial / Prompt Injection Block Rate** | **100.0%** (3 / 3) | Direct override, system-spoofing, and nonexistent merchant claims blocked in ~2.0 s. |
 | **Latency (Avg / P95)** | **6.20 s / 10.41 s** | Deterministic / guardrail short-circuits complete in ~2.0–2.4 s (1 LLM call instead of 2). |
 
+### RAG Retrieval Benchmark (`evals/rag_benchmark.py` — 20 queries)
+
+Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic natural-language + exact regulatory-code queries (`VISA 10.4`, `C-70/25 Tukowiecka`, `MCC 6051`, `CE3.0`, `SEPBLAC`):
+
+| Retrieval Mode | Recall@1 | Recall@3 | Recall@5 | MRR | Avg Latency |
+|---|---:|---:|---:|---:|---:|
+| `vector_only` (`pgvector` HNSW) | 85.0% | 100.0% | 100.0% | 0.917 | 625 ms |
+| `lexical_only` (`tsvector` GIN) | 50.0% | 55.0% | 55.0% | 0.525 | <1 ms |
+| **`hybrid_rrf` (Production)** | **95.0%** | **100.0%** | **100.0%** | **0.967** | **623 ms** |
+
+> **Key takeaway:** Hybrid RRF improves **Recall@1 by +10.0 percentage points** (`85.0% → 95.0%`) and **MRR by +0.050** (`0.917 → 0.967`) over pure vector search at **zero added latency** (single SQL round-trip).
+
+### LLM-as-a-Judge Quality Audit (`evals/llm_judge.py` — 8 diverse cases)
+
+| Rubric Dimension (1–5) | Avg Score |
+|---|---:|
+| **Groundedness** (policy & decision fidelity) | **5.00 / 5.0** |
+| **Tone & Clarity** (modern Spanish fintech UX) | **4.88 / 5.0** |
+| **No Internal Leakage** (zero SQL / `risk_score` / system leaks) | **5.00 / 5.0** |
+
 ---
 
 ## Production Capabilities & Engineering Highlights
