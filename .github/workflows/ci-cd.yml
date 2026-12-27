@@ -45,7 +45,8 @@ jobs:
   deploy:
     name: Build & Deploy to Google Cloud Run
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.GCP_PROJECT_ID != ''
+    # Enable once GCP secrets & Secret Manager are configured (Repo Settings -> Variables -> ENABLE_CLOUD_RUN_DEPLOY=true)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_CLOUD_RUN_DEPLOY == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
