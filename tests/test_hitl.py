@@ -50,6 +50,8 @@ def test_hitl_pauses_on_escalation_and_resumes_to_human_approved(monkeypatch):
         },
     )
     monkeypatch.setattr(nodes, "retrieve_policies", lambda **kwargs: [])
+    monkeypatch.setattr(nodes, "retrieve_customer_memories", lambda **kwargs: [])
+    monkeypatch.setattr(nodes, "save_customer_memory", lambda **kwargs: True)
 
     graph = build_triage_graph(ai_client=_FakeAIClient(), checkpointer=MemorySaver())
     config = {"configurable": {"thread_id": "hitl-test-approve"}}
@@ -90,6 +92,8 @@ def test_hitl_pauses_on_escalation_and_resumes_to_human_approved(monkeypatch):
 def test_hitl_resumes_to_human_rejected(monkeypatch):
     monkeypatch.setattr(nodes, "find_transaction_context", lambda **kwargs: None)
     monkeypatch.setattr(nodes, "retrieve_policies", lambda **kwargs: [])
+    monkeypatch.setattr(nodes, "retrieve_customer_memories", lambda **kwargs: [])
+    monkeypatch.setattr(nodes, "save_customer_memory", lambda **kwargs: True)
 
     graph = build_triage_graph(ai_client=_FakeAIClient(), checkpointer=MemorySaver())
     config = {"configurable": {"thread_id": "hitl-test-reject"}}
@@ -124,6 +128,8 @@ def test_deterministic_reject_does_not_pause_for_human_review(monkeypatch):
         },
     )
     monkeypatch.setattr(nodes, "retrieve_policies", lambda **kwargs: [])
+    monkeypatch.setattr(nodes, "retrieve_customer_memories", lambda **kwargs: [])
+    monkeypatch.setattr(nodes, "save_customer_memory", lambda **kwargs: True)
 
     graph = build_triage_graph(ai_client=_FakeAIClient(), checkpointer=MemorySaver())
     config = {"configurable": {"thread_id": "hitl-test-no-pause"}}

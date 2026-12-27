@@ -92,10 +92,10 @@ def save_customer_memory(
     if not account_id:
         return False
 
-    cfg = settings or get_settings()
     summary = build_memory_summary(decision, db_context)
 
     try:
+        cfg = settings or get_settings()
         vector = _embed_memory_text(summary, "RETRIEVAL_DOCUMENT", cfg)
         with psycopg.connect(cfg.database_url) as conn:
             register_vector(conn)
@@ -136,9 +136,9 @@ def retrieve_customer_memories(
     if not account_id:
         return []
 
-    cfg = settings or get_settings()
     norm_account = account_id.strip().upper()
     try:
+        cfg = settings or get_settings()
         with psycopg.connect(cfg.database_url, row_factory=dict_row) as conn:
             # Fast 1ms short-circuit: skip Vertex AI embedding call if account has 0 memories
             with conn.cursor() as cur:
