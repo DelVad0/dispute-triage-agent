@@ -5,10 +5,9 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg_pool import ConnectionPool
 
-from app.agent.graph import build_triage_graph
+from app.agent.graph import build_triage_graph, create_postgres_checkpointer
 from app.api.routes import router
 from app.core.ai_client import AIClient
 from app.core.config import get_settings
@@ -24,8 +23,7 @@ async def lifespan(app: FastAPI):
         max_size=10,
         kwargs={"autocommit": True, "prepare_threshold": 0},
     )
-    checkpointer = PostgresSaver(pool)
-    checkpointer.setup()
+    checkpointer = create_postgres_checkpointer(pool)
 
     app.state.settings = settings
     app.state.ai_client = ai_client

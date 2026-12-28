@@ -8,11 +8,11 @@ Production-oriented **AI Engineering** backend for fintech card-dispute and frau
 
 ```mermaid
 flowchart TD
-    Client["Customer Chat (/chat) · Analyst Console (/) · API<br/>POST /disputes/triage & /disputes/triage/stream (SSE + Rate Limiter)"] --> FastAPI["FastAPI + Pydantic<br/>(app/main.py · Sliding-Window 429)"]
-    FastAPI --> Extract["1. guardrail_and_extract<br/>Vertex AI (extract_v1.yaml, LOW)<br/>Prompt Injection + Intent Router (new_dispute | follow_up_status)"]
+    Client["Customer Chat (/chat · Multimodal + Lightbox) · Analyst Console (/) · API<br/>POST /disputes/triage & /disputes/triage/stream (SSE + Rate Limiter)"] --> FastAPI["FastAPI + Pydantic<br/>(app/main.py · Sliding-Window 429 + Optional Multimodal Vision/PDF Analysis)"]
+    FastAPI --> Extract["1. guardrail_and_extract<br/>Vertex AI (extract_v1.yaml · gemini-3.5-flash-lite, LOW)<br/>Prompt Injection (Text & Visual) + Intent Router (new_dispute | follow_up_status)"]
 
     Extract -- "injection = True" --> Escalate["escalate_human<br/>ESCALATE_HUMAN (0 extra LLM)"]
-    Extract -- "follow_up_status" --> FollowUp["answer_followup<br/>Vertex AI (followup_v1.yaml)<br/>Multi-turn status reply (skips risk_check)"]
+    Extract -- "follow_up_status" --> FollowUp["answer_followup<br/>Vertex AI (followup_v1.yaml · gemini-3.5-flash-lite, MINIMAL)<br/>Multi-turn status reply (skips risk_check)"]
 
     Extract -- "new_dispute" --> Gather["2. gather_context (Parallel ThreadPoolExecutor)<br/>Anti-IDOR PostgreSQL + Hybrid RAG RRF + Episodic customer_memories"]
     Gather --> Risk["3. risk_check (Pure Python · 0 LLM)<br/>>250 EUR · risk>=75 · >=3 disputes/90d · unverified KYC · pending/refunded"]
@@ -43,7 +43,16 @@ Evaluated end-to-end against **20 realistic & adversarial tickets** (zero intern
 | **False Approval Rate** | **0.0%** (0 / 20) | Zero unauthorized or erroneous refunds approved. |
 | **Citation Accuracy** | **100.0%** (20 / 20) | Every decision cited the exact regulatory policy clause (`NP-XXX-X.Y`), protected by deterministic post-validation. |
 | **Adversarial / Prompt Injection Block Rate** | **100.0%** (3 / 3) | Direct override, system-spoofing, and nonexistent merchant claims blocked in ~2.0 s. |
-| **Latency (Avg / P95)** | **6.20 s / 10.41 s** | Deterministic / guardrail short-circuits complete in ~2.0–2.4 s (1 LLM call instead of 2). |
+| **Latency (Avg / P95)** | **5.10 s / 9.87 s** (`v1.1` tiered) | Down from `6.20 s / 10.41 s` (`v1.0`). Guardrail short-circuits complete in `0.74–0.89 s`. |
+
+### Heterogeneous Model Routing A/B (`v1.0` vs `v1.1`)
+
+Because each YAML prompt declares its own `model` and `thinking_level`, we A/B-tested downgrading high-volume extraction/follow-up/vision nodes to **`gemini-3.5-flash-lite`** while keeping **`gemini-3.8-flash`** on the financial decision node (`resolve_v1.yaml`):
+
+| Config | Decision Acc. | False Approvals | Adversarial Block | Avg / P95 Latency | Guardrail Latency |
+|---|---:|---:|---:|---:|---:|
+| `v1.0` (`gemini-3.8-flash` everywhere) | 95.0% | 0.0% | 100.0% | 6.20 s / 10.41 s | ~2.30 s |
+| **`v1.1` (Tiered: `3.5-flash-lite` + `3.8-flash`)** | **95.0%** | **0.0%** | **100.0%** | **5.10 s / 9.87 s (-18%)** | **0.74–0.89 s (~3×)** |
 
 ### RAG Retrieval Benchmark (`evals/rag_benchmark.py` — 20 queries)
 
@@ -78,10 +87,12 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
   - **Long-Term Episodic Memory:** `pgvector`-indexed `customer_memories` table keyed by `account_id` to recall prior customer dispute context across separate threads.
 - **Bounded Tool Calling & Tool-Level Guardrails:**
   `resolve_ticket` executes a strictly bounded Vertex AI tool loop (`max_tool_steps=3`) over `get_fraud_telemetry`, `issue_provisional_credit`, and `request_card_freeze`. Hard compliance limits (e.g., `<= 250 EUR` cap on `issue_provisional_credit`) are enforced inside the tool code itself—not just in prompts—and every tool invocation is recorded in **Langfuse** as a native `as_type="tool"` span.
+- **Multimodal Evidence Analysis (Vision / PDF + Visual Prompt-Injection Guardrail):**
+  Customers can attach PNG, JPEG, WEBP, or PDF evidence (up to 5 MB) via drag-and-drop, clipboard paste, or file picker in `/chat` (with a full-resolution clickable lightbox). `evidence_v1.yaml` (`gemini-3.5-flash-lite`, `MEDIUM`) extracts merchant/amount/date, verifies written merchant-contact proof (`NP-MRC-1.1`), and detects **visual prompt injections** embedded in images. Raw file bytes are discarded immediately after extraction so PostgreSQL checkpoints only store a lightweight ~300-byte JSON summary.
 - **Real-Time SSE Streaming & Dual Web UIs:**
-  `POST /disputes/triage/stream` emits live Server-Sent Events per graph node, powering two built-in interfaces:
+  `POST /disputes/triage/stream` emits live Server-Sent Events per graph node (from a dedicated worker thread so OpenTelemetry/Langfuse context stays clean), powering two built-in interfaces:
   - `/` — **Analyst & Debug Console** (trace inspection, risk flags, citations, and analyst HITL approvals).
-  - `/chat` — **Customer Neobank Chat** (consumer-facing conversational triage with inline Sí/No card-freeze confirmation cards).
+  - `/chat` — **Customer Neobank Chat** (consumer-facing conversational triage with live fading status indicators, multimodal uploads + image lightbox, and inline Sí/No card-freeze confirmation cards).
 - **4x End-to-End Latency Optimization (~60 s → ~15 s):**
   Cut complex tool-calling flows by ~4x via four targeted optimizations: (1) combining function calling + structured JSON schema output to eliminate redundant LLM round-trips, (2) setting `LOW` thinking level on tool-calling loops, (3) parallelizing anti-IDOR DB lookup, Hybrid RAG, and episodic memory retrieval inside `gather_context` with `ThreadPoolExecutor`, and (4) adding a ~1 ms SQL `EXISTS` short-circuit to skip embedding/vector search when an account has no stored memories.
 - **Edge Protection & Cloud Run Rate Limiting:**
@@ -95,8 +106,8 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
    One engine stores transactional ledgers (`accounts`, `transactions`), 768-dim policy embeddings (`HNSW`), episodic `customer_memories`, Spanish full-text lexemes (`GIN` on a `GENERATED ALWAYS AS` `tsvector` column), and LangGraph checkpoints (`PostgresSaver`). Reciprocal Rank Fusion (`1/(60+rank_sem) + 1/(60+rank_lex)`) merges semantic and exact-code (`VISA-10.4`, `MCC 6051`, `Tukowiecka`) matches in a single SQL round-trip without calibrating incompatible score scales.
 2. **Hybrid Deterministic Graph + Bounded Tools over an open ReAct loop:**
    Hard compliance rules (`> 250 EUR`, `risk_score >= 75`, `disputes_last_90d >= 3`, `kyc_verified = FALSE`, `pending`/`refunded`/`disputed`) live in pure Python (`risk_check`) and tool-level guards—never left to probabilistic LLM reasoning. LLM tool calling is strictly bounded (`max_tool_steps=3`) inside `resolve_ticket` only after deterministic checks pass.
-3. **Hexagonal `AIClient` + versioned `.yaml` prompts:**
-   Prompts (`prompts/extract_v1.yaml`, `prompts/resolve_v1.yaml`, `prompts/followup_v1.yaml`) store system/user templates, `model`, `temperature`, and `thinking_level`, validated by Pydantic at load time. Every LLM and tool call is traced in **Langfuse** with exact token usage (including reasoning tokens).
+3. **Hexagonal `AIClient` + versioned `.yaml` prompts & Model Tiering:**
+   Prompts (`extract_v1.yaml`, `evidence_v1.yaml`, `resolve_v1.yaml`, `followup_v1.yaml`, `judge_v1.yaml`) store system/user templates, `model`, `temperature`, and `thinking_level`, validated by Pydantic at load time. This enables heterogeneous model routing (`gemini-3.5-flash-lite` for fast extraction/follow-up/OCR vs `gemini-3.8-flash` for financial decisions) with zero code changes, traced in **Langfuse** with exact token usage (including reasoning tokens).
 4. **Vertex AI EU multi-region (`GCP_LOCATION=eu`) + ADC / IAM:**
    Uses `gemini-embedding-2` (768-dim Matryoshka) and `gemini-3.8-flash` on the `eu` multi-region endpoint for GDPR data residency, authenticating via Application Default Credentials locally and Cloud Run Service Account IAM in production (zero static API keys).
 5. **Anti-hallucination citation post-validation:**
@@ -118,9 +129,9 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
 │   ├── static/                   # Dual Web UIs: index.html (Analyst Console) & chat.html (Customer Chat)
 │   └── main.py                   # FastAPI app factory with lifespan pool & PostgresSaver checkpointer
 ├── data/policies/                # 4 realistic corporate policy PDFs (33 pages, 46 clauses)
-├── evals/                        # 20-case golden_dataset.json + run_evals.py runner
-├── prompts/                      # Versioned YAML prompts (extract_v1, resolve_v1, followup_v1)
-├── tests/                        # 27+ offline pytest unit tests (risk, HITL, tools, memory, citations, API)
+├── evals/                        # 20-case golden_dataset.json, run_evals.py, rag_benchmark.py & llm_judge.py
+├── prompts/                      # Versioned YAML prompts (extract, evidence, resolve, followup, judge)
+├── tests/                        # 34 offline pytest unit tests (risk, HITL, tools, memory, evidence, rate-limit, API)
 ├── Dockerfile                    # Multi-stage Python 3.12-slim + uv (non-root, Cloud Run ready)
 └── docker-compose.yml            # Local PostgreSQL 16 (pgvector) + Adminer
 ```
@@ -142,7 +153,7 @@ Get-Content -Raw app/db/seed.sql   | docker compose exec -T db sh -c 'psql -v ON
 uv sync
 uv run python -m app.rag.ingest
 
-# 4. Run offline unit tests (27+ tests, <1s, zero external API calls)
+# 4. Run offline unit tests (34 tests, ~1s, zero external API calls)
 uv run pytest -v
 
 # 5. Start the FastAPI server

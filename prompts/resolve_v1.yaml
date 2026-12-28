@@ -34,5 +34,8 @@ user: |
   === MEMORIA EPISÓDICA DEL CLIENTE (DISPUTAS PASADAS) ===
   {{ memory_context }}
 
+  === EVIDENCIA DOCUMENTAL ADJUNTADA POR EL CLIENTE (ANÁLISIS MULTIMODAL) ===
+  {{ evidence_context }}
+
   === CLÁUSULAS DE POLÍTICAS RECUPERADAS (RAG HÍBRIDO) ===
   {{ policy_context }}

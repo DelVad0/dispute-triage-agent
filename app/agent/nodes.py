@@ -50,8 +50,42 @@ def _format_memories(memories: list[dict[str, Any]] | None) -> str:
     return "\n".join(f"- {m['summary']}" for m in memories)
 
 
+def _format_evidence(evidence: dict[str, Any] | None) -> str:
+    """Format compact multimodal evidence analysis for policy reasoning."""
+    if not evidence:
+        return "El cliente no ha adjuntado documentación adicional."
+    return json.dumps(evidence, ensure_ascii=False, indent=2)
+
+
 def guardrail_and_extract(state: TriageState, ai_client: AIClient) -> dict[str, Any]:
-    """Node 1: Detect prompt injection and extract hints + clean RAG query using short-term history."""
+    """Node 1: Detect text/visual prompt injection and extract hints + clean RAG query."""
+    user_turn = [{"role": "user", "content": state["ticket_text"]}]
+    next_turn = int(state.get("turn_count") or 0) + 1
+
+    # Visual / document prompt-injection defense before running downstream nodes
+    evidence = state.get("evidence_analysis")
+    if evidence and evidence.get("prompt_injection_detected"):
+        return {
+            "messages": user_turn,
+            "turn_count": next_turn,
+            "extraction": TicketExtraction(
+                intent="new_dispute",
+                dispute_category="risk",
+                search_query="manipulacion ingenieria social seguridad",
+                prompt_injection_detected=True,
+                injection_reason="Intento de inyección de instrucciones detectado dentro del documento adjunto.",
+            ),
+            "db_context": None,
+            "retrieved_chunks": [],
+            "customer_memories": [],
+            "tools_called": [],
+            "pending_action": None,
+            "risk_flags": ["VISUAL_PROMPT_INJECTION_DETECTED"],
+            "force_decision": "ESCALATE_HUMAN",
+            "force_citations": ["NP-RSK-2.1"],
+            "force_reason": "Se detectó un posible intento de manipulación o inyección de instrucciones dentro del archivo adjunto.",
+        }
+
     history_str = _format_history(state.get("messages"))
     extraction = ai_client.run_structured(
         prompt_name="extract_v1",
@@ -62,8 +96,6 @@ def guardrail_and_extract(state: TriageState, ai_client: AIClient) -> dict[str, 
         response_schema=TicketExtraction,
         trace_metadata={"node": "guardrail_and_extract"},
     )
-    user_turn = [{"role": "user", "content": state["ticket_text"]}]
-    next_turn = int(state.get("turn_count") or 0) + 1
 
     if extraction.prompt_injection_detected:
         return {
@@ -106,14 +138,23 @@ def gather_context(state: TriageState) -> dict[str, Any]:
     """Node 2: Fetch PostgreSQL facts + Hybrid RAG clauses + Long-Term memories in parallel."""
     extraction = state["extraction"]
     account_id = state.get("account_id")
+    evidence = state.get("evidence_analysis") or {}
+
+    # Fallback to merchant/amount detected inside an uploaded receipt or email screenshot
+    merchant_hint = extraction.merchant_hint or evidence.get("merchant_name_detected")
+    amount_hint = (
+        extraction.amount_hint
+        if extraction.amount_hint is not None
+        else evidence.get("amount_detected")
+    )
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         db_future = pool.submit(
             find_transaction_context,
             transaction_id=extraction.transaction_id,
             account_id=account_id,
-            merchant_hint=extraction.merchant_hint,
-            amount_hint=extraction.amount_hint,
+            merchant_hint=merchant_hint,
+            amount_hint=amount_hint,
         )
         rag_future = pool.submit(retrieve_policies, query=extraction.search_query, top_k=5)
         mem_future = pool.submit(
@@ -391,6 +432,7 @@ def resolve_ticket(state: TriageState, ai_client: AIClient) -> dict[str, Any]:
         "ticket_text": state["ticket_text"],
         "db_context": db_context_str,
         "memory_context": _format_memories(state.get("customer_memories")),
+        "evidence_context": _format_evidence(state.get("evidence_analysis")),
         "policy_context": policy_context,
     }
 
@@ -580,6 +622,7 @@ def human_review(state: TriageState) -> dict[str, Any]:
         "citations": prior.citations,
         "risk_flags": prior.risk_flags,
         "past_memories": [m["summary"] for m in state.get("customer_memories", [])],
+        "evidence_analysis": state.get("evidence_analysis"),
         "internal_reasoning": prior.internal_reasoning,
     }
 

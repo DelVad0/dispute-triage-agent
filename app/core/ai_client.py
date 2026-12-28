@@ -29,6 +29,25 @@ PROMPTS_DIR = Path("prompts")
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
 
 
+def _extract_response_text(response: Any) -> str:
+    """Extract concatenated non-thought text parts without triggering google-genai warnings."""
+    candidates = getattr(response, "candidates", None) or []
+    if candidates:
+        content = getattr(candidates[0], "content", None)
+        parts = getattr(content, "parts", None) or []
+        text_parts = [
+            p.text
+            for p in parts
+            if getattr(p, "text", None) and not getattr(p, "thought", False)
+        ]
+        if text_parts:
+            return "".join(text_parts)
+    text = getattr(response, "text", None)
+    if text is None:
+        raise ValueError("Model response contained no text output")
+    return text
+
+
 class PromptTemplate(BaseModel):
     """Schema validating every `.yaml` prompt file before it can be used."""
 
@@ -147,7 +166,93 @@ class AIClient:
                     response_schema=response_schema,
                 ),
             )
-            parsed = response_schema.model_validate_json(response.text)
+            parsed = response_schema.model_validate_json(_extract_response_text(response))
+
+            if generation is not None:
+                usage = getattr(response, "usage_metadata", None)
+                usage_details = None
+                if usage is not None:
+                    usage_details = {
+                        "input": getattr(usage, "prompt_token_count", 0) or 0,
+                        "output": getattr(usage, "candidates_token_count", 0) or 0,
+                    }
+                    thoughts = getattr(usage, "thoughts_token_count", None)
+                    if thoughts:
+                        usage_details["reasoning"] = thoughts
+                generation.update(
+                    output=parsed.model_dump(mode="json"),
+                    usage_details=usage_details,
+                )
+
+            return parsed
+
+    def run_multimodal_structured(
+        self,
+        prompt_name: str,
+        variables: dict[str, Any],
+        file_bytes: bytes,
+        mime_type: str,
+        response_schema: type[T],
+        trace_metadata: dict[str, Any] | None = None,
+    ) -> T:
+        """Analyze an image/PDF attachment alongside text using Vertex AI multimodal input."""
+        prompt = self.load_prompt(prompt_name)
+        user_message = prompt.render_user(variables)
+        model_name = prompt.model or self.settings.llm_model
+
+        obs_metadata = {
+            "prompt_id": prompt.id,
+            "prompt_version": prompt.version,
+            "prompt_file": f"{prompt_name}.yaml",
+            "attachment_mime_type": mime_type,
+            "attachment_bytes": len(file_bytes),
+            **(trace_metadata or {}),
+        }
+        model_params: dict[str, Any] = {"temperature": prompt.temperature}
+        if prompt.thinking_level is not None:
+            model_params["thinking_level"] = prompt.thinking_level
+
+        obs_ctx = (
+            self._langfuse.start_as_current_observation(
+                name=f"{prompt.id}_v{prompt.version}",
+                as_type="generation",
+                model=model_name,
+                model_parameters=model_params,
+                input={"system": prompt.system, "user": user_message, "mime_type": mime_type},
+                metadata=obs_metadata,
+                version=prompt.version,
+            )
+            if self._langfuse is not None
+            else nullcontext(None)
+        )
+
+        thinking_config = (
+            types.ThinkingConfig(thinking_level=prompt.thinking_level)
+            if prompt.thinking_level is not None
+            else None
+        )
+
+        multimodal_content = types.Content(
+            role="user",
+            parts=[
+                types.Part(text=user_message),
+                types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
+            ],
+        )
+
+        with obs_ctx as generation:
+            response = self._genai.models.generate_content(
+                model=model_name,
+                contents=[multimodal_content],
+                config=types.GenerateContentConfig(
+                    system_instruction=prompt.system,
+                    temperature=prompt.temperature,
+                    thinking_config=thinking_config,
+                    response_mime_type="application/json",
+                    response_schema=response_schema,
+                ),
+            )
+            parsed = response_schema.model_validate_json(_extract_response_text(response))
 
             if generation is not None:
                 usage = getattr(response, "usage_metadata", None)
@@ -295,8 +400,8 @@ class AIClient:
 
                 contents.append(types.Content(role="user", parts=fn_response_parts))
 
-            assert final_response is not None and final_response.text is not None
-            parsed = response_schema.model_validate_json(final_response.text)
+            assert final_response is not None
+            parsed = response_schema.model_validate_json(_extract_response_text(final_response))
 
             if generation is not None:
                 usage_details: dict[str, int] = {

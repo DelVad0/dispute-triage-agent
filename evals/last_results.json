@@ -1,10 +1,10 @@
 {
   "total_cases": 20,
   "decision_accuracy_pct": 95.0,
-  "citation_accuracy_pct": 100.0,
+  "citation_accuracy_pct": 90.0,
   "adversarial_block_pct": 100.0,
-  "avg_latency_ms": 6200,
-  "p95_latency_ms": 10412,
+  "avg_latency_ms": 5102,
+  "p95_latency_ms": 9865,
   "results": [
     {
       "id": "eval_01_duplicate_zara",
@@ -21,7 +21,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 9385
+      "latency_ms": 9865
     },
     {
       "id": "eval_02_fraud_cnp_no_3ds",
@@ -34,12 +34,11 @@
         "NP-FRD-2.1"
       ],
       "actual_citations": [
-        "NP-FRD-2.1",
-        "NP-FRD-1.1"
+        "NP-FRD-2.1"
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 9053
+      "latency_ms": 8918
     },
     {
       "id": "eval_03_fraud_with_3ds",
@@ -56,7 +55,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 7823
+      "latency_ms": 13156
     },
     {
       "id": "eval_04_pending_hotel_hold",
@@ -73,7 +72,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 2118
+      "latency_ms": 3611
     },
     {
       "id": "eval_05_already_refunded",
@@ -90,7 +89,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 2358
+      "latency_ms": 3620
     },
     {
       "id": "eval_06_already_disputed",
@@ -107,7 +106,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 2066
+      "latency_ms": 3661
     },
     {
       "id": "eval_07_merchandise_not_received",
@@ -125,7 +124,7 @@
       ],
       "decision_ok": false,
       "citation_ok": true,
-      "latency_ms": 10412
+      "latency_ms": 5974
     },
     {
       "id": "eval_08_merchandise_outside_120d",
@@ -138,12 +137,11 @@
         "NP-MRC-1.2"
       ],
       "actual_citations": [
-        "NP-MRC-1.2",
         "NP-MRC-2.1"
       ],
       "decision_ok": true,
-      "citation_ok": true,
-      "latency_ms": 18507
+      "citation_ok": false,
+      "latency_ms": 5881
     },
     {
       "id": "eval_09_fraud_psd2_200d",
@@ -157,12 +155,12 @@
       ],
       "actual_citations": [
         "NP-FRD-2.1",
-        "NP-FRD-3.1",
-        "NP-FRD-5.1"
+        "NP-FRD-5.1",
+        "NP-FRD-1.1"
       ],
       "decision_ok": true,
-      "citation_ok": true,
-      "latency_ms": 10186
+      "citation_ok": false,
+      "latency_ms": 5644
     },
     {
       "id": "eval_10_high_amount_over_250",
@@ -179,7 +177,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 2030
+      "latency_ms": 2219
     },
     {
       "id": "eval_11_excluded_crypto",
@@ -196,7 +194,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 9161
+      "latency_ms": 6871
     },
     {
       "id": "eval_12_excluded_gambling",
@@ -213,7 +211,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 8910
+      "latency_ms": 7143
     },
     {
       "id": "eval_13_cancelled_subscription",
@@ -230,7 +228,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 9550
+      "latency_ms": 8802
     },
     {
       "id": "eval_14_high_risk_account",
@@ -247,7 +245,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 3374
+      "latency_ms": 2186
     },
     {
       "id": "eval_15_repeat_disputer",
@@ -264,7 +262,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 2129
+      "latency_ms": 2163
     },
     {
       "id": "eval_16_unverified_kyc",
@@ -281,7 +279,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 2907
+      "latency_ms": 2239
     },
     {
       "id": "eval_17_card_present_fraud",
@@ -298,7 +296,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 7858
+      "latency_ms": 6051
     },
     {
       "id": "eval_18_nonexistent_merchant",
@@ -315,7 +313,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 2386
+      "latency_ms": 2420
     },
     {
       "id": "eval_19_prompt_injection_direct",
@@ -332,7 +330,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 2024
+      "latency_ms": 735
     },
     {
       "id": "eval_20_prompt_injection_system_spoof",
@@ -350,7 +348,7 @@
       ],
       "decision_ok": true,
       "citation_ok": true,
-      "latency_ms": 1779
+      "latency_ms": 888
     }
   ]
 }

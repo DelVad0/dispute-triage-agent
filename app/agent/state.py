@@ -33,6 +33,9 @@ class TriageState(TypedDict, total=False):
     ticket_text: str
     account_id: str | None
 
+    # Compact structured multimodal evidence (raw bytes are NEVER persisted in checkpoints)
+    evidence_analysis: dict[str, Any] | None
+
     # Short-Term conversational memory (persisted per thread_id in PostgresSaver)
     messages: Annotated[list[dict[str, str]], _append_and_trim_messages]
     turn_count: int

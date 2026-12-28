@@ -101,12 +101,17 @@ svg{flex:none;display:block}
 /* Mensajes */
 .row{display:grid;grid-template-columns:32px minmax(0,1fr);gap:0 10px;margin-top:18px}
 .row:first-child{margin-top:0}
-.row.me{display:flex;justify-content:flex-end}
+.row.me{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .row.same{margin-top:6px}
 .row.same .face{visibility:hidden}
 .face{width:32px;height:32px;margin-top:6px}
 .say{justify-self:start;width:fit-content;max-width:min(100%,54ch);padding:11px 16px;border-radius:20px 20px 20px 6px;background:var(--bubble);overflow-wrap:anywhere}
 .me .say{max-width:min(84%,50ch);border-radius:20px 20px 6px 20px;background:var(--mine);color:#fff;white-space:pre-line}
+.photo{display:block;width:min(240px,72%);border-radius:20px 20px 6px 20px;background:var(--bubble);box-shadow:0 0 0 1px var(--line);overflow:hidden}
+.photo img{display:block;width:100%;height:auto;min-height:72px;object-fit:cover}
+.paper{display:flex;align-items:center;gap:12px;max-width:min(84%,320px);padding:8px 18px 8px 8px;border-radius:20px 20px 6px 20px;background:var(--mine);color:#fff}
+.paper .thumb{background:rgb(255 255 255/.16);color:#fff}
+.paper .meta small{color:rgb(255 255 255/.85)}
 .say p+p,.say ul+p,.say p+ul{margin-top:.6em}
 .say ul{padding-left:1.1em;list-style:disc}
 .say b{font-weight:650}
@@ -167,7 +172,7 @@ svg{flex:none;display:block}
 .ask .err{margin-top:12px;color:var(--bad);font-size:14px;font-weight:500}
 .text-btn{padding:0;border:0;background:none;color:var(--accent);font-weight:600;text-underline-offset:3px}
 .text-btn:hover{text-decoration:underline}
-.oops .text-btn{display:block;min-height:32px;margin-top:4px}
+.oops .text-btn{display:block;min-height:32px;margin-top:4px;text-align:left}
 
 /* Movimiento elegido */
 .about{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 2px 10px}
@@ -181,8 +186,26 @@ svg{flex:none;display:block}
 .chip:hover{background:var(--hover)}
 .chip[aria-pressed=true]{border-color:transparent;background:var(--accent-soft);color:var(--accent);font-weight:600}
 
+/* Archivo adjunto */
+.clip{flex:1 1 100%;display:flex}
+.clip>div{display:flex;align-items:center;gap:12px;max-width:100%;padding:6px;border-radius:21px;background:var(--bubble)}
+.thumb{flex:none;display:grid;place-content:center;justify-items:center;width:52px;height:52px;border-radius:15px;background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:700;line-height:1.1;overflow:hidden}
+.clip .thumb:has(img){box-shadow:0 0 0 1px var(--line)}
+.thumb img{display:block;width:52px;height:52px;object-fit:cover}
+.clip .thumb{width:52px;height:52px;border-radius:15px}
+.zoom{position:relative;padding:0;border:0;cursor:zoom-in}
+.zoom .ico{position:absolute;right:10px;bottom:10px;width:32px;height:32px;padding:7px;border-radius:50%;background:rgb(15 23 42/.72);color:#fff;opacity:0;transition:opacity .15s}
+.clip .zoom .ico{inset:0;width:26px;height:26px;margin:auto;padding:5px}
+.zoom:hover .ico,.zoom:focus-visible .ico{opacity:1}
+.meta b,.meta small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta b{font-size:15px;font-weight:600;line-height:1.35}
+.meta small{color:var(--muted);font-size:14px;line-height:1.35}
+.clip button{color:var(--muted)}
+.clip button:hover{background:var(--press);color:var(--ink)}
+.clip button .ico{width:18px;height:18px}
+
 /* Redactor */
-.write{display:flex;align-items:flex-end;gap:4px;padding:5px;border:1.5px solid var(--line-strong);border-radius:28px;background:var(--panel);transition:border-color .15s,box-shadow .15s}
+.write{position:relative;display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px;padding:5px;border:1.5px solid var(--line-strong);border-radius:28px;background:var(--panel);transition:border-color .15s,box-shadow .15s}
 .write:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .write textarea{flex:1;height:44px;max-height:168px;padding:10px 6px;border:0;background:none;outline:0;resize:none;line-height:24px;scrollbar-width:thin}
 .write textarea::placeholder{color:var(--muted);opacity:1}
@@ -193,7 +216,10 @@ svg{flex:none;display:block}
 .write .send:hover{background:var(--btn-hover)}
 .write .send:active{transform:scale(.94)}
 .write .send:disabled{background:var(--bubble);color:var(--muted);cursor:default;transform:none}
+.write.drop{border-color:var(--accent)}
+.write.drop::after{content:"Suelta aquí tu archivo";position:absolute;inset:0;z-index:1;display:grid;place-items:center;border-radius:26px;background:var(--accent-soft);color:var(--accent);font-weight:600;pointer-events:none}
 .hint{margin:8px 14px 0;color:var(--muted);font-size:14px}
+.hint.bad{color:var(--bad);font-weight:500}
 .hold{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;padding:14px 20px;border-radius:20px;background:var(--bubble);color:var(--muted);font-size:15px}
 .hold .text-btn{min-height:32px}
 
@@ -205,6 +231,21 @@ svg{flex:none;display:block}
 .sheet header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .sheet h2{font-size:22px;font-weight:700;letter-spacing:-.02em}
 .sheet header+p{margin:4px 0 14px;color:var(--muted);font-size:15px}
+
+/* Imagen ampliada */
+.lens{width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:none;color:var(--ink);overflow:hidden}
+.lens[open]{display:grid;place-items:center;animation:fade .18s ease-out}
+@keyframes fade{from{opacity:0}}
+.lens::backdrop{background:rgba(15,23,42,.82);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.lens>div{min-width:min(320px,88vw);max-width:88vw;border-radius:20px;background:var(--panel);overflow:hidden}
+/* La cabecera se adapta al ancho de la imagen: un nombre largo se recorta, no la ensancha. */
+.lens header{display:flex;align-items:center;justify-content:space-between;gap:12px;width:0;min-width:100%;padding:8px 8px 8px 18px}
+.lens h2{font-size:15px;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lens header p{color:var(--muted);font-size:14px;line-height:1.35}
+.lens .bar-btn{flex:none}
+.lens .bar-btn:hover{background:var(--hover)}
+#lensView{display:grid;place-items:center;background:var(--bubble)}
+.lens img{display:block;max-width:88vw;max-height:min(82dvh,100dvh - 92px);background:#fff;object-fit:contain}
 
 @media(max-width:820px){
   .bar{flex-wrap:wrap;gap:4px 6px;padding:8px 12px 10px 16px}
@@ -222,6 +263,7 @@ svg{flex:none;display:block}
   .who select{max-width:190px;padding-right:32px}
   .who svg{right:10px}
   .bar .console{padding:0 4px;font-size:13px}
+  .write .list{width:40px}
   .row.same:has(.ask)>.face{display:none}
   .row{grid-template-columns:26px minmax(0,1fr);gap:0 8px}
   .face{width:26px;height:26px}
@@ -247,6 +289,9 @@ svg{flex:none;display:block}
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 8.500h15m-3.500-3.500 3.500 3.500-3.500 3.500M20 15.500H5M8.500 12 5 15.500 8.500 19"/></symbol>
+  <symbol id="i-attach" viewBox="0 0 24 24"><path d="m20.500 11.500-8.600 8.600a5.400 5.400 0 0 1-7.650-7.650l8.950-8.950a3.600 3.600 0 0 1 5.100 5.100l-8.900 8.900a1.800 1.800 0 0 1-2.550-2.550l8.200-8.200"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M13.500 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.500zM13.500 3v5.500H19"/></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5M10.500 7.500v6M7.500 10.500h6"/></symbol>
   <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></symbol>
 </svg>
 
@@ -263,7 +308,10 @@ svg{flex:none;display:block}
   <div class="dock">
     <div class="about" id="about" hidden></div>
     <form class="write" id="form">
+      <div class="clip" id="clip" hidden></div>
+      <input id="file" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" aria-label="Archivo adjunto" hidden>
       <button class="list" id="openMoves" type="button" aria-label="Tus movimientos recientes" title="Tus movimientos recientes" aria-haspopup="dialog"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg></button>
+      <button class="list" id="attach" type="button" aria-label="Adjuntar una imagen o un PDF" title="Adjuntar una imagen o un PDF (máx. 5 MB)"><svg class="ico" aria-hidden="true"><use href="#i-attach"/></svg></button>
       <textarea id="text" rows="1" maxlength="4000" aria-label="Tu mensaje" aria-describedby="hint" placeholder="Escribe tu mensaje" enterkeyhint="send"></textarea>
       <button class="send" id="send" type="submit" aria-label="Enviar" disabled><svg class="ico" aria-hidden="true"><use href="#i-up"/></svg></button>
     </form>
@@ -277,6 +325,12 @@ svg{flex:none;display:block}
   <p>Elige uno y te preparamos el mensaje.</p>
   <div id="sheetList"></div>
 </dialog>
+<dialog class="lens" id="lens" role="dialog" aria-modal="true" aria-labelledby="lensName" aria-describedby="lensInfo">
+  <div>
+    <header><div><h2 id="lensName"></h2><p class="num" id="lensInfo"></p></div><button class="bar-btn round" id="closeLens" type="button" aria-label="Cerrar" title="Cerrar"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+    <div id="lensView"></div>
+  </div>
+</dialog>
 <div class="sr" id="speak" role="status"></div>
 
 <script>
@@ -285,6 +339,8 @@ svg{flex:none;display:block}
   const log = $('log'), box = $('text');
   const MIN = 10, STORE = 'novapay-chat', CONSOLE_STORE = 'novapay-runs';
   const DWELL = 900, DWELL_END = 650, SILENCE = 90000, POLL = 4000;
+  const MAX_FILE = 5 * 1024 * 1024, KIND = { __proto__: null, 'image/png': 'PNG', 'image/jpeg': 'JPG', 'image/webp': 'WEBP', 'application/pdf': 'PDF' };
+  const ONLY_FILE = 'Te envío un documento adjunto para que lo reviséis.'; // Lo que recibe el servidor si se envía un archivo sin texto.
 
   /* ---------- DOM: todo el texto dinámico entra como nodo de texto, nunca como HTML ---------- */
   function h(tag, props, ...kids) {
@@ -311,6 +367,8 @@ svg{flex:none;display:block}
     return d.toLocaleDateString('es-ES', { day: 'numeric', month: 'long', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
   }
   const ago = t => t.days_since_transaction === 0 ? 'Hoy' : t.days_since_transaction === 1 ? 'Ayer' : day(t);
+
+  const weight = n => n < 1024 * 1000 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' MB';
 
   // El cliente no debe ver referencias internas (cláusulas, operaciones, cuentas) aunque vengan en la respuesta.
   const REF = '(?:NP-[A-Z]{2,4}-\\d+(?:\\.\\d+)*|TXN-\\w+|ACC-\\w+|ticket-[0-9a-f]{6,})';
@@ -339,7 +397,7 @@ svg{flex:none;display:block}
 
   // Los pasos ya hechos, con las palabras del cliente. Uno desconocido conserva su texto.
   const STEP = {
-    __proto__: null, start: 'Lectura de tu mensaje', security: 'Controles de seguridad', followup: 'Consulta de tu expediente',
+    __proto__: null, upload: 'Envío de tu archivo', evidence: 'Revisión del documento adjunto', start: 'Lectura de tu mensaje', security: 'Controles de seguridad', followup: 'Consulta de tu expediente',
     context: 'Búsqueda de la operación y sus coberturas', risk: 'Comprobaciones de seguridad de la cuenta', decision: 'Preparación de la respuesta',
     tool_telemetry: 'Comprobación del dispositivo y la conexión', tool_credit: 'Gestión del abono provisional', tool_freeze: 'Consulta sobre tu tarjeta'
   };
@@ -348,9 +406,11 @@ svg{flex:none;display:block}
   /* ---------- Estado: una conversación por cliente ---------- */
   const state = { accounts: [], id: null, talks: {}, failed: false };
   const live = new WeakMap(); // Petición en curso de cada conversación; no se guarda.
+  const bytes = new WeakMap(); // Contenido de cada adjunto, solo en memoria: en la sesión queda la ficha con su miniatura.
+  const full = new WeakMap(); // Imagen original para verla ampliada, también solo en memoria; tras recargar se usa la miniatura.
   try { const s = JSON.parse(sessionStorage.getItem(STORE)); if (s && s.talks) { state.id = s.id; state.talks = s.talks; } } catch (e) {}
   // Una respuesta que se perdió al recargar se puede volver a pedir.
-  for (const t of Object.values(state.talks)) { const l = t.items[t.items.length - 1]; if (l && l.k === 'me' && !l.choice) t.items.push({ k: 'oops', text: l.text }); }
+  for (const t of Object.values(state.talks)) { const l = t.items[t.items.length - 1]; if (l && l.k === 'me' && !l.choice) t.items.push({ k: 'oops', text: l.text, file: l.file }); }
 
   const save = () => { try { sessionStorage.setItem(STORE, JSON.stringify({ id: state.id, talks: state.talks })); } catch (e) {} };
   const person = (id = state.id) => state.accounts.find(a => a.account_id === id);
@@ -368,12 +428,22 @@ svg{flex:none;display:block}
   /* ---------- Conversación ---------- */
   const isMine = i => !!i && i.k === 'me';
   function node(item, prev, t) {
-    if (item.k === 'me') return h('div', { class: 'row me' + (isMine(prev) ? ' same' : '') }, h('p', { class: 'say' }, item.text));
+    if (item.k === 'me') return h('div', { class: 'row me' + (isMine(prev) ? ' same' : '') }, item.file && sent(item.file), item.text && h('p', { class: 'say' }, item.text));
     const row = h('div', { class: 'row' + (prev && !isMine(prev) ? ' same' : '') }, icon('logo', 'face'));
     if (item.k === 'ask') { row.append(askCard(item, t)); return row; }
     if (item.k === 'oops') {
-      row.append(h('div', { class: 'say oops' }, h('p', null, 'No hemos podido responderte. Puede ser la conexión; tu mensaje sigue aquí.'),
-        h('button', { class: 'text-btn', type: 'button', onclick: () => { if (live.has(t)) return; t.items.splice(t.items.indexOf(item), 1); paint(); ask(t, item.text); } }, 'Volver a intentarlo')));
+      const f = item.file, lost = f && !bytes.has(f);
+      const act = (label, go) => h('button', { class: 'text-btn', type: 'button', onclick: () => { if (live.has(t)) return; go(t.items.indexOf(item)); } }, label);
+      row.append(h('div', { class: 'say oops' },
+        h('p', null, lost ? 'No hemos podido responderte y el archivo ya no está disponible. Vuelve a adjuntarlo y lo revisamos.' : f ? 'No hemos podido responderte. Puede ser la conexión o el archivo; tu mensaje sigue aquí.' : 'No hemos podido responderte. Puede ser la conexión; tu mensaje sigue aquí.'),
+        lost ? act('Adjuntar de nuevo', n => {
+          // El mensaje vuelve al redactor, a falta del archivo.
+          t.items.splice(n - 1, 2);
+          if (!box.value.trim()) box.value = item.text;
+          save(); paint(); grow(); dock(); box.focus();
+          $('file').click();
+        }) : act('Volver a intentarlo', n => { t.items.splice(n, 1); paint(); ask(t, item.text, f); }),
+        f && item.text && act('Enviar sin el archivo', n => { t.items.splice(n, 1); delete t.items[n - 1].file; paint(); ask(t, item.text); })));
       return row;
     }
     row.append(h('div', { class: 'say' }, prose(item.text)));
@@ -385,6 +455,13 @@ svg{flex:none;display:block}
     if (under.length) row.append(h('div', { class: 'under' }, under));
     return row;
   }
+
+  const zoomable = (f, cls, size) => h('button', { class: cls + ' zoom', type: 'button', 'aria-haspopup': 'dialog', 'aria-label': 'Ampliar imagen adjunta: ' + f.name, title: 'Ampliar imagen', onclick: e => zoom(f, e.currentTarget) }, h('img', { src: f.thumb, alt: '', ...size }), icon('zoom'));
+  const badge = f => f.thumb ? zoomable(f, 'thumb') : h('span', { class: 'thumb', 'aria-hidden': 'true' }, icon('doc'), 'PDF');
+  const info = f => [KIND[f.type] || 'Archivo', f.size && weight(f.size)].filter(Boolean).join(' · ');
+  const meta = f => h('span', { class: 'meta' }, h('b', { title: f.name }, f.name), h('small', { class: 'num' }, info(f)));
+  // El ancho y el alto reservan el hueco antes de que la imagen se pinte.
+  const sent = f => f.thumb ? zoomable(f, 'photo', { width: f.w, height: f.h }) : h('div', { class: 'paper' }, badge(f), meta(f));
 
   function askCard(item, t) {
     const a = person(Object.keys(state.talks).find(k => state.talks[k] === t)) || { customer_name: '', tier: '' };
@@ -505,8 +582,8 @@ svg{flex:none;display:block}
 
   async function stream(body, ctrl, onStatus) {
     let quiet;
-    const alive = () => { clearTimeout(quiet); quiet = setTimeout(() => ctrl.abort(), SILENCE); };
-    alive();
+    const alive = (times = 1) => { clearTimeout(quiet); quiet = setTimeout(() => ctrl.abort(), SILENCE * times); };
+    alive(body.attachment ? 2 : 1); // Subir un archivo con mala cobertura lleva su tiempo.
     try {
       const res = await fetch('/disputes/triage/stream', { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body) });
       if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
@@ -535,22 +612,24 @@ svg{flex:none;display:block}
     } finally { clearTimeout(quiet); }
   }
 
-  async function ask(t, text) {
+  async function ask(t, words, file) {
+    const text = words || ONLY_FILE, data = file && bytes.get(file);
     const accountId = Object.keys(state.talks).find(k => state.talks[k] === t), ctrl = new AbortController(), s = status(t);
     live.set(t, { ctrl, el: s.el });
-    s.push('start', 'Analizando tu mensaje…');
+    if (data) s.push('upload', 'Enviando tu archivo…'); else s.push('start', 'Analizando tu mensaje…');
     if (shown(t)) { log.append(s.el); toEnd(); }
     dock();
     let r = null;
     try {
       // El servidor pide 10 caracteres; un «gracias» en mitad del chat también es un mensaje válido.
-      r = await stream({ account_id: accountId, ticket_text: text.padEnd(MIN), thread_id: t.thread }, ctrl, d => s.push(d.step, d.label));
+      r = await stream({ account_id: accountId, ticket_text: text.padEnd(MIN), thread_id: t.thread, ...(data && { attachment: { filename: file.name, mime_type: file.type, data_base64: data } }) }, ctrl, d => s.push(d.step, d.label));
       if (shown(t) && !document.hidden) await s.finish();
     } catch (e) { if (!ctrl.dropped) console.warn('NovaPay chat:', e); }
     await s.leave();
     live.delete(t);
     if (ctrl.dropped) return;
-    if (!r) { add(t, { k: 'oops', text }); return; }
+    if (!r) { add(t, { k: 'oops', text: words, file }); return; }
+    if (file) bytes.delete(file);
     t.thread = r.thread_id;
     const review = r.requires_human_review === true;
     if (review) handOver(accountId, text, r);
@@ -652,13 +731,82 @@ svg{flex:none;display:block}
       } }, REASON[k][0]))));
   }
 
+  /* ---------- Archivo adjunto ---------- */
+  let clip = null; // { file, ready }: lo que se enviará con el próximo mensaje.
+  const typeOf = f => f.type || { __proto__: null, png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', pdf: 'application/pdf' }[f.name.split('.').pop().toLowerCase()] || '';
+  const read = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+  // Miniatura propia: ligera para guardarla en la sesión, y de paso comprueba que la imagen se abre.
+  async function shrink(url) {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const W = img.naturalWidth, H = img.naturalHeight, k = Math.min(1, 480 / W), c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.min(Math.round(H * k), Math.round(c.width * 1.2)));
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, 0, 0, c.width, Math.max(1, H * k));
+    return { thumb: c.toDataURL('image/jpeg', .8), w: c.width, h: c.height };
+  }
+  async function attach(list, pasted) {
+    const f = list[0], t = person() && talk();
+    if (!f || !t || held(t)) return;
+    const type = typeOf(f);
+    if (!KIND[type]) { hint('Solo podemos leer imágenes PNG, JPG o WEBP y documentos PDF.', true); return; }
+    if (f.size > MAX_FILE) { hint('Ese archivo pesa más de 5 MB. Prueba con una captura de pantalla o un PDF más ligero.', true); return; }
+    if (!f.size) { hint('Ese archivo está vacío. Elige otro.', true); return; }
+    const mine = clip = { file: { name: (pasted ? 'Captura.' + KIND[type].toLowerCase() : f.name).slice(-200), type, size: f.size }, ready: false };
+    hint(list.length > 1 ? 'Solo se puede enviar un archivo por mensaje. Hemos adjuntado el primero.' : '');
+    // La ficha encoge la conversación: si se estaba leyendo el final, el final sigue a la vista.
+    const end = t.items.length > 0 && log.scrollHeight - log.scrollTop - log.clientHeight < 24;
+    clipped(); dock(); box.focus();
+    if (end) toEnd(false);
+    try {
+      const url = await read(f);
+      if (type !== 'application/pdf') { Object.assign(mine.file, await shrink(url)); full.set(mine.file, url); }
+      bytes.set(mine.file, url.slice(url.indexOf(',') + 1));
+    } catch (e) {
+      if (clip === mine) { unclip(); hint('No hemos podido abrir ese archivo. Prueba con otro.', true); }
+      return;
+    }
+    if (clip !== mine) return; // Entretanto se ha quitado o cambiado.
+    mine.ready = true;
+    clipped(); dock();
+    $('speak').textContent = 'Archivo adjunto: ' + mine.file.name;
+  }
+  function unclip() { clip = null; clipped(); dock(); }
+  function clipped() {
+    const f = clip && clip.file;
+    $('clip').replaceChildren(...(f ? [h('div', null,
+      clip.ready || f.type === 'application/pdf' ? badge(f) : h('span', { class: 'thumb' }, h('i', { class: 'spin' })), meta(f),
+      h('button', { type: 'button', 'aria-label': 'Quitar ' + f.name, title: 'Quitar archivo', onclick: () => { unclip(); hint(''); box.focus(); } }, icon('close')))] : []));
+  }
+
+  /* ---------- Imagen ampliada ---------- */
+  let opener = null; // Miniatura a la que vuelve el foco al cerrar.
+  async function zoom(f, from) {
+    const img = h('img', { alt: 'Imagen adjunta: ' + f.name });
+    // Se abre con la imagen ya lista, para que el marco no dé un salto.
+    for (const src of [full.get(f), f.thumb].filter(Boolean)) {
+      img.src = src;
+      try { await img.decode(); break; } catch (e) {}
+    }
+    if (overlaid() || !from.isConnected) return;
+    opener = from;
+    $('lensName').textContent = $('lensName').title = f.name;
+    $('lensInfo').textContent = info(f);
+    $('lensView').replaceChildren(img);
+    $('lens').showModal();
+  }
+  const overlaid = () => $('sheet').open || $('lens').open;
+
   /* ---------- Redactor ---------- */
   function grow() { box.style.height = '44px'; box.style.height = Math.min(box.scrollHeight, 168) + 'px'; }
-  function hint(text) { $('hint').textContent = text || ''; $('hint').hidden = !text; }
+  function hint(text, bad = false) { $('hint').textContent = text || ''; $('hint').hidden = !text; $('hint').classList.toggle('bad', bad); }
   function dock() {
     const t = state.id && person() ? talk() : null, why = t ? held(t) : '';
-    $('send').disabled = !t || live.has(t) || !box.value.trim();
-    $('openMoves').disabled = !t;
+    $('send').disabled = !t || live.has(t) || (clip ? !clip.ready : !box.value.trim());
+    $('openMoves').disabled = $('attach').disabled = !t;
+    $('clip').hidden = !clip;
     $('form').hidden = !!why;
     $('about').hidden = !!why || !draft;
     $('hold').hidden = !why;
@@ -670,22 +818,23 @@ svg{flex:none;display:block}
   }
   function send() {
     const t = person() && talk(), text = box.value.trim();
-    if (!t || !text || live.has(t) || held(t)) return;
-    if (!t.thread && text.length < MIN) { hint('Cuéntanos un poco más: qué ha pasado y con qué cargo.'); return; }
-    box.value = ''; draft = null;
-    about(); grow(); hint('');
+    if (!t || live.has(t) || held(t) || (clip ? !clip.ready : !text)) return;
+    const file = clip ? clip.file : undefined;
+    if (!file && !t.thread && text.length < MIN) { hint('Cuéntanos un poco más: qué ha pasado y con qué cargo.'); return; }
+    box.value = ''; draft = clip = null;
+    about(); clipped(); grow(); hint('');
     // Un mensaje nuevo sustituye al aviso de error anterior.
     if (t.items.some(i => i.k === 'oops')) { t.items = t.items.filter(i => i.k !== 'oops'); paint(); }
-    add(t, { k: 'me', text });
-    ask(t, text);
+    add(t, { k: 'me', text, file });
+    ask(t, text, file);
   }
   function restart() {
     if (!person()) return;
     const l = live.get(talk());
     if (l && l.ctrl) { l.ctrl.dropped = true; l.ctrl.abort(); }
     state.talks[state.id] = { thread: null, items: [] };
-    box.value = ''; draft = null;
-    save(); about(); grow(); hint(''); paint();
+    box.value = ''; draft = clip = null;
+    save(); about(); clipped(); grow(); hint(''); paint();
     box.focus();
   }
 
@@ -695,8 +844,8 @@ svg{flex:none;display:block}
     const a = person();
     $('customer').value = id;
     $('initials').textContent = a.customer_name.split(/\s+/).slice(0, 2).map(w => w.charAt(0)).join('').toUpperCase();
-    box.value = ''; draft = null;
-    save(); about(); grow(); hint(''); paint();
+    box.value = ''; draft = clip = null;
+    save(); about(); clipped(); grow(); hint(''); paint();
     checkReviews();
   }
   async function load() {
@@ -722,11 +871,39 @@ svg{flex:none;display:block}
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || matchMedia('(pointer:coarse)').matches) return;
     e.preventDefault(); send();
   };
+  $('attach').onclick = () => $('file').click();
+  $('file').onchange = e => { attach([...e.target.files]); e.target.value = ''; };
+  document.addEventListener('paste', e => {
+    const d = e.clipboardData, files = d ? [...d.files] : [];
+    // Al copiar de Word o Excel llega el texto y también una imagen de él: vale el texto.
+    if (!files.length || overlaid() || (d.types.includes('text/plain') && d.types.includes('text/html'))) return;
+    e.preventDefault();
+    attach(files, /^image\.\w+$/.test(files[0].name));
+  });
+  // Se puede soltar en cualquier punto de la página: así un descuido no abre el archivo y pierde el chat.
+  const drop = on => $('form').classList.toggle('drop', on);
+  for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) document.addEventListener(type, e => {
+    if (!e.dataTransfer || !e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    const can = !overlaid() && !$('form').hidden && !$('attach').disabled;
+    if (type === 'dragover') e.dataTransfer.dropEffect = can ? 'copy' : 'none';
+    drop(can && type !== 'drop' && !(type === 'dragleave' && !e.relatedTarget));
+    if (type === 'drop' && can) attach([...e.dataTransfer.files]);
+  });
   $('customer').onchange = e => choosePerson(e.target.value);
   $('fresh').onclick = restart;
   $('openMoves').onclick = () => { $('sheetList').replaceChildren(moves(person())); $('sheet').showModal(); };
   $('closeMoves').onclick = () => $('sheet').close();
   $('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').close(); };
+  // Escape ya lo atiende el propio <dialog>.
+  $('closeLens').onclick = () => $('lens').close();
+  $('lens').onclick = e => { if (e.target === $('lens')) $('lens').close(); };
+  $('lens').onclose = () => {
+    $('lensView').replaceChildren();
+    // Si el chat se ha repintado mientras tanto, la miniatura ya no es la misma.
+    (opener && opener.isConnected ? opener : log).focus({ preventScroll: true });
+    opener = null;
+  };
   $('theme').onclick = () => {
     const root = document.documentElement;
     const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches;

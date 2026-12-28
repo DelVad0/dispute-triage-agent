@@ -8,6 +8,7 @@ from typing import Literal
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from psycopg_pool import ConnectionPool
@@ -27,6 +28,20 @@ from app.agent.schemas import TriageDecision
 from app.agent.state import TriageState
 from app.core.ai_client import AIClient
 from app.core.config import Settings, get_settings
+
+ALLOWED_CHECKPOINT_MODULES: list[tuple[str, str]] = [
+    ("app.agent.schemas", "TicketExtraction"),
+    ("app.agent.schemas", "TriageDecision"),
+    ("app.agent.schemas", "EvidenceAnalysis"),
+]
+
+
+def create_postgres_checkpointer(pool: ConnectionPool) -> PostgresSaver:
+    """Create a PostgresSaver with an explicit msgpack allowlist for our Pydantic schemas."""
+    serde = JsonPlusSerializer(allowed_msgpack_modules=ALLOWED_CHECKPOINT_MODULES)
+    checkpointer = PostgresSaver(pool, serde=serde)
+    checkpointer.setup()
+    return checkpointer
 
 
 def _route_after_extract(
@@ -139,8 +154,7 @@ def run_triage(
         max_size=5,
         kwargs={"autocommit": True, "prepare_threshold": 0},
     ) as pool:
-        checkpointer = PostgresSaver(pool)
-        checkpointer.setup()
+        checkpointer = create_postgres_checkpointer(pool)
 
         graph = build_triage_graph(ai_client=client, checkpointer=checkpointer)
 
@@ -185,8 +199,7 @@ def resume_triage(
         max_size=5,
         kwargs={"autocommit": True, "prepare_threshold": 0},
     ) as pool:
-        checkpointer = PostgresSaver(pool)
-        checkpointer.setup()
+        checkpointer = create_postgres_checkpointer(pool)
         graph = build_triage_graph(ai_client=client, checkpointer=checkpointer)
 
         final_state = graph.invoke(

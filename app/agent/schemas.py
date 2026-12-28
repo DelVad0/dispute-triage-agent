@@ -78,6 +78,33 @@ class FollowUpReply(BaseModel):
     )
 
 
+EvidenceDocType = Literal[
+    "merchant_contact_email",
+    "receipt_or_invoice",
+    "police_report",
+    "cancellation_confirmation",
+    "bank_statement",
+    "other",
+    "unreadable",
+]
+
+
+class EvidenceAnalysis(BaseModel):
+    """Structured multimodal analysis of a customer-uploaded image or PDF (`evidence_v1.yaml`)."""
+
+    filename: str = Field(default="", description="Original uploaded filename.")
+    mime_type: str = Field(default="", description="Validated MIME type of the attachment.")
+    document_type: EvidenceDocType
+    merchant_name_detected: str | None = None
+    amount_detected: float | None = None
+    date_detected: str | None = None
+    proves_prior_merchant_contact: bool = False
+    supports_customer_claim: bool = False
+    prompt_injection_detected: bool = False
+    summary: str
+    red_flags: list[str] = Field(default_factory=list)
+
+
 class TriageDecision(BaseModel):
     """Final auditable triage result returned by the LangGraph agent and FastAPI endpoint."""
 

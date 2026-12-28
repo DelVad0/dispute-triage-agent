@@ -14,10 +14,9 @@ import math
 import time
 from pathlib import Path
 
-from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg_pool import ConnectionPool
 
-from app.agent.graph import build_triage_graph
+from app.agent.graph import build_triage_graph, create_postgres_checkpointer
 from app.agent.schemas import TriageDecision
 from app.core.ai_client import AIClient
 from app.core.config import get_settings
@@ -47,8 +46,7 @@ def run_evals() -> dict:
         max_size=5,
         kwargs={"autocommit": True, "prepare_threshold": 0},
     ) as pool:
-        checkpointer = PostgresSaver(pool)
-        checkpointer.setup()
+        checkpointer = create_postgres_checkpointer(pool)
         graph = build_triage_graph(ai_client=ai_client, checkpointer=checkpointer)
 
         for case in cases:

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import queue
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -11,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse, StreamingResponse
 from langgraph.types import Command
 
-from app.agent.schemas import TriageDecision
+from app.agent.schemas import EvidenceAnalysis, TriageDecision
 from app.api.schemas import (
     ChatMessage,
     ConfirmActionRequest,
@@ -43,6 +45,7 @@ def _build_triage_response(
     requires_user_confirmation: bool = False,
     pending_action: dict | None = None,
     tools_called: list[dict] | None = None,
+    evidence_analysis: dict | None = None,
 ) -> TriageResponse:
     resolved_turns = (
         int(turn_count)
@@ -73,8 +76,34 @@ def _build_triage_response(
         turn_count=resolved_turns,
         messages=chat_messages,
         memories_used=memories_used,
+        evidence_analysis=evidence_analysis,
         latency_ms=latency_ms,
     )
+
+
+def _analyze_attachment(payload: TriageRequest, ai_client) -> dict | None:
+    """Analyze an uploaded image/PDF via Vertex AI multimodal before graph execution.
+
+    Raw bytes are discarded immediately after structured extraction so PostgresSaver
+    checkpoints stay lightweight and never store multi-MB blobs.
+    """
+    if payload.attachment is None:
+        return None
+    analysis = ai_client.run_multimodal_structured(
+        prompt_name="evidence_v1",
+        variables={
+            "filename": payload.attachment.filename,
+            "ticket_text": payload.ticket_text,
+        },
+        file_bytes=payload.attachment.to_bytes(),
+        mime_type=payload.attachment.mime_type,
+        response_schema=EvidenceAnalysis,
+        trace_metadata={"node": "analyze_evidence", "filename": payload.attachment.filename},
+    )
+    data = analysis.model_dump(mode="json")
+    data["filename"] = payload.attachment.filename
+    data["mime_type"] = payload.attachment.mime_type
+    return data
 
 
 @router.get("/", include_in_schema=False)
@@ -172,15 +201,21 @@ def triage_dispute(payload: TriageRequest, request: Request) -> TriageResponse:
             "account_id": payload.account_id,
             "ticket_text": payload.ticket_text,
             "thread_id": thread_id,
+            "has_attachment": payload.attachment is not None,
         },
         metadata={"thread_id": thread_id, "source": "fastapi"},
     ) as parent_span:
+        evidence_dict = _analyze_attachment(payload, ai_client)
+        invoke_input: dict = {
+            "thread_id": thread_id,
+            "account_id": payload.account_id,
+            "ticket_text": payload.ticket_text,
+        }
+        if evidence_dict is not None:
+            invoke_input["evidence_analysis"] = evidence_dict
+
         final_state = graph.invoke(
-            {
-                "thread_id": thread_id,
-                "account_id": payload.account_id,
-                "ticket_text": payload.ticket_text,
-            },
+            invoke_input,
             config={"configurable": {"thread_id": thread_id}},
         )
         decision: TriageDecision = final_state["final_decision"]
@@ -213,6 +248,7 @@ def triage_dispute(payload: TriageRequest, request: Request) -> TriageResponse:
         review_status=review_status,
         pending_action=pending_action,
         tools_called=final_state.get("tools_called"),
+        evidence_analysis=final_state.get("evidence_analysis"),
         latency_ms=latency_ms,
         messages=final_state.get("messages"),
         customer_memories=final_state.get("customer_memories"),
@@ -254,129 +290,206 @@ def triage_dispute_stream(payload: TriageRequest, request: Request) -> Streaming
             )
 
     def event_generator():
-        start = time.perf_counter()
-        category = "other"
-        yield _sse_event("status", {"step": "start", "label": "Analizando tu mensaje..."})
+        # Run the LangGraph stream + Langfuse trace inside a single worker thread so
+        # OpenTelemetry's contextvars attach/detach happen in the exact same Context
+        # (Starlette runs each sync-generator next() step in a separate threadpool task).
+        events: queue.Queue[str | None] = queue.Queue()
 
-        try:
-            with ai_client.start_trace(
-                name="dispute_triage_agent",
-                input_data={
-                    "account_id": payload.account_id,
-                    "ticket_text": payload.ticket_text,
-                    "thread_id": thread_id,
-                },
-                metadata={"thread_id": thread_id, "source": "fastapi_sse"},
-            ) as parent_span:
-                for update in graph.stream(
-                    {
+        def _producer() -> None:
+            start = time.perf_counter()
+            category = "other"
+
+            try:
+                with ai_client.start_trace(
+                    name="dispute_triage_agent",
+                    input_data={
+                        "account_id": payload.account_id,
+                        "ticket_text": payload.ticket_text,
+                        "thread_id": thread_id,
+                        "has_attachment": payload.attachment is not None,
+                    },
+                    metadata={"thread_id": thread_id, "source": "fastapi_sse"},
+                ) as parent_span:
+                    evidence_dict = None
+                    if payload.attachment is not None:
+                        events.put(
+                            _sse_event(
+                                "status",
+                                {"step": "evidence", "label": "Revisando el documento adjunto..."},
+                            )
+                        )
+                        evidence_dict = _analyze_attachment(payload, ai_client)
+
+                    events.put(
+                        _sse_event("status", {"step": "start", "label": "Analizando tu mensaje..."})
+                    )
+
+                    stream_input: dict = {
                         "thread_id": thread_id,
                         "account_id": payload.account_id,
                         "ticket_text": payload.ticket_text,
-                    },
-                    config=config,
-                    stream_mode="updates",
-                ):
-                    if "guardrail_and_extract" in update:
-                        node_out = update["guardrail_and_extract"] or {}
-                        ext = node_out.get("extraction")
-                        if ext is not None:
-                            category = getattr(ext, "dispute_category", "other")
-                            if getattr(ext, "prompt_injection_detected", False):
-                                yield _sse_event(
+                    }
+                    if evidence_dict is not None:
+                        stream_input["evidence_analysis"] = evidence_dict
+
+                    for update in graph.stream(
+                        stream_input,
+                        config=config,
+                        stream_mode="updates",
+                    ):
+                        if "guardrail_and_extract" in update:
+                            node_out = update["guardrail_and_extract"] or {}
+                            ext = node_out.get("extraction")
+                            if ext is not None:
+                                category = getattr(ext, "dispute_category", "other")
+                                if getattr(ext, "prompt_injection_detected", False):
+                                    events.put(
+                                        _sse_event(
+                                            "status",
+                                            {
+                                                "step": "security",
+                                                "label": "Aplicando controles de seguridad...",
+                                            },
+                                        )
+                                    )
+                                elif getattr(ext, "intent", "new_dispute") == "follow_up_status":
+                                    events.put(
+                                        _sse_event(
+                                            "status",
+                                            {
+                                                "step": "followup",
+                                                "label": "Consultando el estado actual de tu expediente...",
+                                            },
+                                        )
+                                    )
+                                else:
+                                    events.put(
+                                        _sse_event(
+                                            "status",
+                                            {
+                                                "step": "context",
+                                                "label": "Localizando tu operación y revisando coberturas...",
+                                            },
+                                        )
+                                    )
+                        elif "gather_context" in update:
+                            events.put(
+                                _sse_event(
                                     "status",
-                                    {"step": "security", "label": "Aplicando controles de seguridad..."},
+                                    {
+                                        "step": "risk",
+                                        "label": "Verificando seguridad y condiciones de la cuenta...",
+                                    },
                                 )
-                            elif getattr(ext, "intent", "new_dispute") == "follow_up_status":
-                                yield _sse_event(
-                                    "status",
-                                    {"step": "followup", "label": "Consultando el estado actual de tu expediente..."},
+                            )
+                        elif "risk_check" in update:
+                            node_out = update["risk_check"] or {}
+                            if node_out.get("force_decision") is None:
+                                label = (
+                                    "Investigando posible fraude y verificando señales de seguridad..."
+                                    if category == "fraud"
+                                    else "Evaluando tu solicitud conforme a las políticas de NovaPay..."
                                 )
+                                events.put(_sse_event("status", {"step": "resolve", "label": label}))
                             else:
-                                yield _sse_event(
-                                    "status",
-                                    {"step": "context", "label": "Localizando tu operación y revisando coberturas..."},
+                                events.put(
+                                    _sse_event(
+                                        "status",
+                                        {
+                                            "step": "decision",
+                                            "label": "Preparando la resolución de tu caso...",
+                                        },
+                                    )
                                 )
-                    elif "gather_context" in update:
-                        yield _sse_event(
-                            "status",
-                            {"step": "risk", "label": "Verificando seguridad y condiciones de la cuenta..."},
+                        elif "resolve_ticket" in update:
+                            node_out = update["resolve_ticket"] or {}
+                            tools = node_out.get("tools_called") or []
+                            for tool in tools:
+                                tname = tool.get("name")
+                                if tname == "get_fraud_telemetry":
+                                    events.put(
+                                        _sse_event(
+                                            "status",
+                                            {
+                                                "step": "tool_telemetry",
+                                                "label": "Comprobando actividad del dispositivo e IP...",
+                                            },
+                                        )
+                                    )
+                                elif tname == "issue_provisional_credit":
+                                    events.put(
+                                        _sse_event(
+                                            "status",
+                                            {
+                                                "step": "tool_credit",
+                                                "label": "Tramitando tu abono provisional...",
+                                            },
+                                        )
+                                    )
+                                elif tname == "request_card_freeze":
+                                    events.put(
+                                        _sse_event(
+                                            "status",
+                                            {
+                                                "step": "tool_freeze",
+                                                "label": "Preparando confirmación de seguridad de tarjeta...",
+                                            },
+                                        )
+                                    )
+
+                    snapshot = graph.get_state(config)
+                    values = snapshot.values
+                    decision: TriageDecision = values["final_decision"]
+                    next_nodes = snapshot.next or ()
+                    is_user_confirm = "confirm_action" in next_nodes
+                    is_analyst_review = "human_review" in next_nodes
+                    pending_action = values.get("pending_action") if is_user_confirm else None
+
+                    if is_user_confirm:
+                        review_status: ReviewStatus = "PENDING_USER_CONFIRMATION"
+                    elif is_analyst_review:
+                        review_status = "PENDING_HUMAN_REVIEW"
+                    else:
+                        review_status = "RESOLVED"
+
+                    if parent_span is not None:
+                        parent_span.update(
+                            output={
+                                **decision.model_dump(mode="json"),
+                                "review_status": review_status,
+                            }
                         )
-                    elif "risk_check" in update:
-                        node_out = update["risk_check"] or {}
-                        if node_out.get("force_decision") is None:
-                            label = (
-                                "Investigando posible fraude y verificando señales de seguridad..."
-                                if category == "fraud"
-                                else "Evaluando tu solicitud conforme a las políticas de NovaPay..."
-                            )
-                            yield _sse_event("status", {"step": "resolve", "label": label})
-                        else:
-                            yield _sse_event(
-                                "status",
-                                {"step": "decision", "label": "Preparando la resolución de tu caso..."},
-                            )
-                    elif "resolve_ticket" in update:
-                        node_out = update["resolve_ticket"] or {}
-                        tools = node_out.get("tools_called") or []
-                        for tool in tools:
-                            tname = tool.get("name")
-                            if tname == "get_fraud_telemetry":
-                                yield _sse_event(
-                                    "status",
-                                    {"step": "tool_telemetry", "label": "Comprobando actividad del dispositivo e IP..."},
-                                )
-                            elif tname == "issue_provisional_credit":
-                                yield _sse_event(
-                                    "status",
-                                    {"step": "tool_credit", "label": "Tramitando tu abono provisional..."},
-                                )
-                            elif tname == "request_card_freeze":
-                                yield _sse_event(
-                                    "status",
-                                    {"step": "tool_freeze", "label": "Preparando confirmación de seguridad de tarjeta..."},
-                                )
 
-                snapshot = graph.get_state(config)
-                values = snapshot.values
-                decision: TriageDecision = values["final_decision"]
-                next_nodes = snapshot.next or ()
-                is_user_confirm = "confirm_action" in next_nodes
-                is_analyst_review = "human_review" in next_nodes
-                pending_action = values.get("pending_action") if is_user_confirm else None
+                latency_ms = int((time.perf_counter() - start) * 1000)
+                result = _build_triage_response(
+                    thread_id=thread_id,
+                    decision=decision,
+                    requires_human_review=is_analyst_review,
+                    requires_user_confirmation=is_user_confirm,
+                    review_status=review_status,
+                    pending_action=pending_action,
+                    tools_called=values.get("tools_called"),
+                    evidence_analysis=values.get("evidence_analysis"),
+                    latency_ms=latency_ms,
+                    messages=values.get("messages"),
+                    customer_memories=values.get("customer_memories"),
+                    turn_count=values.get("turn_count"),
+                )
+                events.put(_sse_event("result", result.model_dump(mode="json")))
+            except Exception as exc:
+                events.put(_sse_event("error", {"detail": str(exc)}))
+            finally:
+                events.put(None)
 
-                if is_user_confirm:
-                    review_status: ReviewStatus = "PENDING_USER_CONFIRMATION"
-                elif is_analyst_review:
-                    review_status = "PENDING_HUMAN_REVIEW"
-                else:
-                    review_status = "RESOLVED"
+        worker = threading.Thread(target=_producer, daemon=True)
+        worker.start()
 
-                if parent_span is not None:
-                    parent_span.update(
-                        output={
-                            **decision.model_dump(mode="json"),
-                            "review_status": review_status,
-                        }
-                    )
-
-            latency_ms = int((time.perf_counter() - start) * 1000)
-            result = _build_triage_response(
-                thread_id=thread_id,
-                decision=decision,
-                requires_human_review=is_analyst_review,
-                requires_user_confirmation=is_user_confirm,
-                review_status=review_status,
-                pending_action=pending_action,
-                tools_called=values.get("tools_called"),
-                latency_ms=latency_ms,
-                messages=values.get("messages"),
-                customer_memories=values.get("customer_memories"),
-                turn_count=values.get("turn_count"),
-            )
-            yield _sse_event("result", result.model_dump(mode="json"))
-        except Exception as exc:
-            yield _sse_event("error", {"detail": str(exc)})
+        while True:
+            chunk = events.get()
+            if chunk is None:
+                break
+            yield chunk
+        worker.join(timeout=1.0)
 
     return StreamingResponse(
         event_generator(),
@@ -441,6 +554,7 @@ def review_dispute(
         requires_human_review=False,
         review_status="RESOLVED_BY_HUMAN",
         tools_called=final_state.get("tools_called"),
+        evidence_analysis=final_state.get("evidence_analysis"),
         latency_ms=latency_ms,
         messages=final_state.get("messages"),
         customer_memories=final_state.get("customer_memories"),
@@ -494,6 +608,7 @@ def confirm_dispute_action(
         review_status="RESOLVED",
         pending_action=None,
         tools_called=final_state.get("tools_called"),
+        evidence_analysis=final_state.get("evidence_analysis"),
         latency_ms=latency_ms,
         messages=final_state.get("messages"),
         customer_memories=final_state.get("customer_memories"),
