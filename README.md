@@ -6,30 +6,9 @@ Production-oriented **AI Engineering** backend for fintech card-dispute and frau
 
 ## Architecture (v2 LangGraph StateGraph)
 
-```mermaid
-flowchart TD
-    Client["Customer Chat (/chat · Multimodal + Lightbox) · Analyst Console (/) · API<br/>POST /disputes/triage & /disputes/triage/stream (SSE + Rate Limiter)"] --> FastAPI["FastAPI + Pydantic<br/>(app/main.py · Sliding-Window 429 + Optional Multimodal Vision/PDF Analysis)"]
-    FastAPI --> Extract["1. guardrail_and_extract<br/>Vertex AI (extract_v1.yaml · gemini-3.5-flash-lite, LOW)<br/>Prompt Injection (Text & Visual) + Intent Router (new_dispute | follow_up_status)"]
+[![NovaPay Dispute & Fraud Triage Agent v2 Architecture](docs/architecture.png)](docs/architecture.png)
 
-    Extract -- "injection = True" --> Escalate["escalate_human<br/>ESCALATE_HUMAN (0 extra LLM)"]
-    Extract -- "follow_up_status" --> FollowUp["answer_followup<br/>Vertex AI (followup_v1.yaml · gemini-3.5-flash-lite, MINIMAL)<br/>Multi-turn status reply (skips risk_check)"]
-
-    Extract -- "new_dispute" --> Gather["2. gather_context (Parallel ThreadPoolExecutor)<br/>Anti-IDOR PostgreSQL + Hybrid RAG RRF + Episodic customer_memories"]
-    Gather --> Risk["3. risk_check (Pure Python · 0 LLM)<br/>>250 EUR · risk>=75 · >=3 disputes/90d · unverified KYC · pending/refunded"]
-
-    Risk -- "risk / >250 EUR / not found" --> Escalate
-    Risk -- "pending / refunded / disputed" --> Reject["deterministic_reject<br/>AUTO_REJECT (0 extra LLM)"]
-    Risk -- "passes all checks" --> Resolve["4. resolve_ticket (Bounded Tool Calling · max_tool_steps=3)<br/>Vertex AI (resolve_v1.yaml) + Citation Post-Validation<br/>Tools: get_fraud_telemetry · issue_provisional_credit (<=250 EUR) · request_card_freeze"]
-
-    Escalate --> HumanReview["human_review (Back-Office Analyst HITL)<br/>LangGraph interrupt() → POST /disputes/{thread_id}/review"]
-    Resolve -- "card freeze requested" --> ConfirmAction["confirm_action (Customer-in-the-Loop Sí/No)<br/>LangGraph interrupt() → POST /disputes/{thread_id}/confirm-action<br/>→ execute_card_freeze (0 LLM calls on resume)"]
-
-    Resolve -- "no freeze needed" --> Out["TriageResponse / SSE Stream + PostgresSaver Checkpoint + Langfuse Trace"]
-    HumanReview --> Out
-    ConfirmAction --> Out
-    Reject --> Out
-    FollowUp --> Out
-```
+*(Click the diagram to open full resolution.)*
 
 ---
 
@@ -129,6 +108,7 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
 │   ├── static/                   # Dual Web UIs: index.html (Analyst Console) & chat.html (Customer Chat)
 │   └── main.py                   # FastAPI app factory with lifespan pool & PostgresSaver checkpointer
 ├── data/policies/                # 4 realistic corporate policy PDFs (33 pages, 46 clauses)
+├── docs/architecture.png         # High-resolution v2 system architecture diagram
 ├── evals/                        # 20-case golden_dataset.json, run_evals.py, rag_benchmark.py & llm_judge.py
 ├── prompts/                      # Versioned YAML prompts (extract, evidence, resolve, followup, judge)
 ├── tests/                        # 34 offline pytest unit tests (risk, HITL, tools, memory, evidence, rate-limit, API)
