@@ -9,16 +9,17 @@ Architectural rationale (Hexagonal / SOLID):
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
 import yaml
 from google import genai
 from google.genai import types
-from langfuse import Langfuse
+from langfuse import Langfuse, propagate_attributes
 from pydantic import BaseModel, Field
 
 from app.core.config import Settings, get_settings
@@ -27,6 +28,16 @@ T = TypeVar("T", bound=BaseModel)
 
 PROMPTS_DIR = Path("prompts")
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
+
+
+class _IgnoreNonTextPartsWarning(logging.Filter):
+    """Silence google-genai's harmless one-time warning when combining tools + response_schema."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "there are non-text parts in the response:" not in record.getMessage()
+
+
+logging.getLogger("google_genai.types").addFilter(_IgnoreNonTextPartsWarning())
 
 
 def _extract_response_text(response: Any) -> str:
@@ -418,21 +429,36 @@ class AIClient:
 
         return parsed, tools_called
 
+    @contextmanager
     def start_trace(
         self,
         name: str,
         input_data: Any = None,
         metadata: dict[str, Any] | None = None,
     ):
-        """Open a parent Langfuse span so nested LLM calls appear under one trace."""
+        """Open a parent Langfuse span with propagated trace_name, session_id, and user_id."""
         if self._langfuse is None:
-            return nullcontext(None)
-        return self._langfuse.start_as_current_observation(
-            name=name,
-            as_type="agent",
-            input=input_data,
-            metadata=metadata,
+            yield None
+            return
+        meta = metadata or {}
+        session_id = meta.get("thread_id") or (
+            input_data.get("thread_id") if isinstance(input_data, dict) else None
         )
+        user_id = meta.get("account_id") or (
+            input_data.get("account_id") if isinstance(input_data, dict) else None
+        )
+        with propagate_attributes(
+            trace_name=name,
+            session_id=str(session_id) if session_id else None,
+            user_id=str(user_id) if user_id else None,
+        ):
+            with self._langfuse.start_as_current_observation(
+                name=name,
+                as_type="agent",
+                input=input_data,
+                metadata=metadata,
+            ) as span:
+                yield span
 
     def flush(self) -> None:
         """Flush buffered Langfuse telemetry (useful in CLI scripts and eval runs)."""

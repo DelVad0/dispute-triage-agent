@@ -237,15 +237,26 @@ svg{flex:none;display:block}
 .lens[open]{display:grid;place-items:center;animation:fade .18s ease-out}
 @keyframes fade{from{opacity:0}}
 .lens::backdrop{background:rgba(15,23,42,.82);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
-.lens>div{min-width:min(320px,88vw);max-width:88vw;border-radius:20px;background:var(--panel);overflow:hidden}
+.lens>div{min-width:min(360px,88vw);max-width:88vw;border-radius:20px;background:var(--panel);overflow:hidden}
 /* La cabecera se adapta al ancho de la imagen: un nombre largo se recorta, no la ensancha. */
-.lens header{display:flex;align-items:center;justify-content:space-between;gap:12px;width:0;min-width:100%;padding:8px 8px 8px 18px}
+.lens header{display:flex;align-items:center;gap:4px;width:0;min-width:100%;padding:8px 8px 8px 18px}
+.lens header>:first-child{flex:1;margin-right:8px}
 .lens h2{font-size:15px;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lens header p{color:var(--muted);font-size:14px;line-height:1.35}
+.lens header p{color:var(--muted);font-size:14px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lens .bar-btn{flex:none}
 .lens .bar-btn:hover{background:var(--hover)}
-#lensView{display:grid;place-items:center;background:var(--bubble)}
-.lens img{display:block;max-width:88vw;max-height:min(82dvh,100dvh - 92px);background:#fff;object-fit:contain}
+.zooms{flex:none;display:flex;color:var(--muted)}
+.zooms .bar-btn{min-width:36px;padding:0}
+.zooms #zoomReset{min-width:48px;font-size:14px}
+.zooms .bar-btn:hover{color:var(--ink)}
+.zooms [aria-disabled=true]{opacity:.4;cursor:default}
+.zooms [aria-disabled=true]:hover{background:none;color:inherit}
+#lensView{display:grid;place-items:center;background:var(--bubble);overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+/* Ampliada, un dedo la arrastra; el gesto de pellizco sigue siendo del navegador. */
+#lensView.big{cursor:grab;touch-action:pinch-zoom}
+#lensView.held{cursor:grabbing}
+#lensView.held img{transition:none}
+.lens img{display:block;max-width:88vw;max-height:min(82dvh,100dvh - 92px);background:#fff;object-fit:contain;transition:transform .16s ease-out}
 
 @media(max-width:820px){
   .bar{flex-wrap:wrap;gap:4px 6px;padding:8px 12px 10px 16px}
@@ -285,6 +296,7 @@ svg{flex:none;display:block}
   <symbol id="i-n" viewBox="0 0 16 16"><path d="M3 13.500v-11l10 11v-11" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linejoin="round" stroke-linecap="round"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9.500 6 6 6-6"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5.500M6 11l6-6 6 6"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
@@ -327,7 +339,14 @@ svg{flex:none;display:block}
 </dialog>
 <dialog class="lens" id="lens" role="dialog" aria-modal="true" aria-labelledby="lensName" aria-describedby="lensInfo">
   <div>
-    <header><div><h2 id="lensName"></h2><p class="num" id="lensInfo"></p></div><button class="bar-btn round" id="closeLens" type="button" aria-label="Cerrar" title="Cerrar"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+    <header><div><h2 id="lensName"></h2><p class="num" id="lensInfo"></p></div>
+      <div class="zooms" role="group" aria-label="Zoom">
+        <button class="bar-btn" id="zoomOut" type="button" aria-label="Reducir" title="Reducir"><svg class="ico" aria-hidden="true"><use href="#i-minus"/></svg></button>
+        <button class="bar-btn num" id="zoomReset" type="button" title="Restablecer zoom">100%</button>
+        <button class="bar-btn" id="zoomIn" type="button" aria-label="Ampliar" title="Ampliar"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
+      </div>
+      <button class="bar-btn round" id="closeLens" type="button" autofocus aria-label="Cerrar" title="Cerrar"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
     <div id="lensView"></div>
   </div>
 </dialog>
@@ -784,7 +803,7 @@ svg{flex:none;display:block}
   /* ---------- Imagen ampliada ---------- */
   let opener = null; // Miniatura a la que vuelve el foco al cerrar.
   async function zoom(f, from) {
-    const img = h('img', { alt: 'Imagen adjunta: ' + f.name });
+    const img = h('img', { alt: 'Imagen adjunta: ' + f.name, draggable: 'false' });
     // Se abre con la imagen ya lista, para que el marco no dé un salto.
     for (const src of [full.get(f), f.thumb].filter(Boolean)) {
       img.src = src;
@@ -795,8 +814,37 @@ svg{flex:none;display:block}
     $('lensName').textContent = $('lensName').title = f.name;
     $('lensInfo').textContent = info(f);
     $('lensView').replaceChildren(img);
+    scaleTo(1);
     $('lens').showModal();
   }
+  // Escala y desplazamiento de la imagen, medido en píxeles desde el centro del marco.
+  const view = $('lensView'), pan = { scale: 1, x: 0, y: 0 };
+  let grip = null; // Puntero que arrastra la imagen y su última posición.
+  function place() {
+    const img = view.firstElementChild, big = pan.scale > 1;
+    // El borde de la imagen nunca entra en el marco; si cabe entera, queda centrada.
+    const keep = (v, size, room) => { const max = Math.max(0, (size * pan.scale - room) / 2); return Math.max(-max, Math.min(max, v)); };
+    if (img) {
+      pan.x = keep(pan.x, img.offsetWidth, view.clientWidth);
+      pan.y = keep(pan.y, img.offsetHeight, view.clientHeight);
+      img.style.transform = big ? `translate(${pan.x}px,${pan.y}px) scale(${pan.scale})` : '';
+    }
+    view.classList.toggle('big', big);
+    $('zoomReset').textContent = Math.round(pan.scale * 100) + '%';
+    // aria-disabled y no disabled: al llegar al límite, el botón conserva el foco.
+    $('zoomOut').setAttribute('aria-disabled', !big);
+    $('zoomIn').setAttribute('aria-disabled', pan.scale >= 4);
+  }
+  // Con un evento de ratón, el punto bajo el cursor no se mueve; sin él, manda el centro.
+  function scaleTo(to, e) {
+    const next = Math.max(1, Math.min(4, to)), box = view.getBoundingClientRect(), by = next / pan.scale;
+    const x = e ? e.clientX - box.left - box.width / 2 : 0, y = e ? e.clientY - box.top - box.height / 2 : 0;
+    pan.x = x - (x - pan.x) * by;
+    pan.y = y - (y - pan.y) * by;
+    pan.scale = next;
+    place();
+  }
+  function letGo() { grip = null; view.classList.remove('held'); }
   const overlaid = () => $('sheet').open || $('lens').open;
 
   /* ---------- Redactor ---------- */
@@ -897,9 +945,39 @@ svg{flex:none;display:block}
   $('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').close(); };
   // Escape ya lo atiende el propio <dialog>.
   $('closeLens').onclick = () => $('lens').close();
-  $('lens').onclick = e => { if (e.target === $('lens')) $('lens').close(); };
+  // Si se pulsa dentro y se suelta fuera, el clic llega como si fuera del fondo: ese no cierra.
+  let inside = false;
+  $('lens').onpointerdown = e => { inside = e.target !== $('lens'); };
+  $('lens').onclick = e => { if (e.target === $('lens') && !inside) $('lens').close(); inside = false; };
+  $('lens').addEventListener('wheel', e => {
+    e.preventDefault();
+    // Una muesca de rueda es un paso de 0,25; el panel táctil avanza en proporción, y su pellizco (ctrlKey) llega con valores muy pequeños.
+    const delta = e.deltaY * (e.deltaMode ? 100 : e.ctrlKey ? 10 : 1);
+    if (delta) scaleTo(pan.scale - Math.max(-1, Math.min(1, delta / 100)) / 4, view.contains(e.target) ? e : null);
+  }, { passive: false });
+  view.ondblclick = e => scaleTo(pan.scale > 1 ? 1 : 2, e);
+  view.onpointerdown = e => {
+    if (pan.scale === 1 || e.button || grip) return;
+    grip = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    view.setPointerCapture(e.pointerId);
+    view.classList.add('held');
+  };
+  view.onpointermove = e => {
+    if (!grip || e.pointerId !== grip.id) return;
+    pan.x += e.clientX - grip.x; pan.y += e.clientY - grip.y;
+    grip.x = e.clientX; grip.y = e.clientY;
+    place();
+  };
+  // Llega siempre al terminar: al soltar, al cancelarse o al cerrar.
+  view.onlostpointercapture = letGo;
+  $('zoomOut').onclick = () => scaleTo(pan.scale - .5);
+  $('zoomIn').onclick = () => scaleTo(pan.scale + .5);
+  $('zoomReset').onclick = () => scaleTo(1);
+  addEventListener('resize', () => { if ($('lens').open) place(); });
   $('lens').onclose = () => {
-    $('lensView').replaceChildren();
+    letGo();
+    view.replaceChildren();
+    scaleTo(1);
     // Si el chat se ha repintado mientras tanto, la miniatura ya no es la misma.
     (opener && opener.isConnected ? opener : log).focus({ preventScroll: true });
     opener = null;
