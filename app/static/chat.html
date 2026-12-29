@@ -106,6 +106,8 @@ svg{flex:none;display:block}
 .moves small{display:block;font-size:14px;color:var(--muted);line-height:1.4}
 .moves .amt{font-weight:600;white-space:nowrap}
 .moves .off{color:var(--muted);text-decoration:line-through}
+.moves button:disabled{pointer-events:none}
+.moves li+li button:disabled::before{opacity:1}
 .welcome .ghost{height:196px;margin:0;border-radius:20px 20px 20px 6px}
 .ghost{height:44px;margin:10px 0;border-radius:12px;background:var(--bubble);animation:breathe 1.3s ease-in-out infinite alternate}
 @keyframes breathe{to{opacity:.45}}
@@ -184,6 +186,7 @@ svg{flex:none;display:block}
 .ask .err{margin-top:12px;color:var(--bad);font-size:14px;font-weight:500}
 .text-btn{padding:0;border:0;background:none;color:var(--accent);font-weight:600;text-underline-offset:3px}
 .text-btn:hover{text-decoration:underline}
+.text-btn:disabled{color:var(--muted);text-decoration:none;cursor:default}
 .oops .text-btn{display:block;min-height:32px;margin-top:4px;text-align:left}
 
 /* Movimiento elegido */
@@ -234,6 +237,16 @@ svg{flex:none;display:block}
 .hint.bad{color:var(--bad);font-weight:500}
 .hold{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;padding:14px 20px;border-radius:20px;background:var(--bubble);color:var(--muted);font-size:15px}
 .hold .text-btn{min-height:32px}
+/* Límites de uso: avisos del sistema, fuera de la conversación. */
+.notice{display:flex;align-items:center;gap:10px;margin:0 0 10px;padding:6px 6px 6px 16px;border-radius:20px;background:var(--warn-soft);font-size:15px;line-height:1.4}
+.notice p{flex:1;padding:4px 0;overflow-wrap:anywhere}
+.notice>.ico{color:var(--warn)}
+.notice button{display:grid;place-items:center;flex:none;width:32px;height:32px;border:0;border-radius:50%;background:none;color:var(--warn)}
+.notice button:hover{background:color-mix(in srgb,currentColor 14%,transparent)}
+.notice button .ico{width:16px;height:16px}
+.hold.quota{flex-wrap:nowrap;justify-content:flex-start;gap:14px;padding:14px 20px 14px 14px;color:var(--ink);line-height:1.45}
+.quota p{flex:1;overflow-wrap:anywhere;text-wrap:pretty}
+.quota i{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--warn-soft);color:var(--warn)}
 
 /* Movimientos */
 .sheet{width:min(420px,100vw);max-width:none;height:100dvh;max-height:none;margin:0 0 0 auto;padding:24px 24px 32px;border:0;border-radius:24px 0 0 24px;background:var(--panel);color:var(--ink);overflow-y:auto}
@@ -324,6 +337,7 @@ svg{flex:none;display:block}
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 5.500V11c0 4.600 2.800 8 7 10 4.200-2 7-5.400 7-10V5.500zM12 8.500v4M12 15.800v.1"/></symbol>
   <symbol id="i-box" viewBox="0 0 24 24"><path d="m12 3 8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/></symbol>
   <symbol id="i-cancel" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15.500" rx="2.500"/><path d="M4 10h16M8.500 3v4M15.500 3v4M10 13.200l4 4M14 13.200l-4 4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/></symbol>
   <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></symbol>
 </svg>
 
@@ -339,6 +353,7 @@ svg{flex:none;display:block}
   <div class="log" id="log" tabindex="0" role="region" aria-label="Conversación con NovaPay"></div>
   <div class="dock">
     <div class="about" id="about" hidden></div>
+    <div class="notice" id="notice" hidden><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg><p id="noticeText"></p><button id="closeNotice" type="button" aria-label="Cerrar aviso" title="Cerrar aviso"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <form class="write" id="form">
       <div class="clip" id="clip" hidden></div>
       <input id="file" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" aria-label="Archivo adjunto" hidden>
@@ -443,19 +458,21 @@ svg{flex:none;display:block}
   const stepName = (step, label) => STEP[step] || (step === 'resolve' ? (/fraude/i.test(label) ? 'Revisión de posible fraude' : 'Evaluación de tu solicitud') : label.replace(/…$/, ''));
 
   /* ---------- Estado: una conversación por cliente ---------- */
-  const state = { accounts: [], id: null, talks: {}, failed: false };
+  const state = { accounts: [], id: null, talks: {}, failed: false, quota: null }; // quota: { text, until }, el límite diario; vale para todos los clientes.
   const live = new WeakMap(); // Petición en curso de cada conversación; no se guarda.
   const bytes = new WeakMap(); // Contenido de cada adjunto, solo en memoria: en la sesión queda la ficha con su miniatura.
   const full = new WeakMap(); // Imagen original para verla ampliada, también solo en memoria; tras recargar se usa la miniatura.
-  try { const s = JSON.parse(sessionStorage.getItem(STORE)); if (s && s.talks) { state.id = s.id; state.talks = s.talks; } } catch (e) {}
+  try { const s = JSON.parse(sessionStorage.getItem(STORE)); if (s && s.talks) { state.id = s.id; state.talks = s.talks; state.quota = s.quota; } } catch (e) {}
   // Una respuesta que se perdió al recargar se puede volver a pedir.
   for (const t of Object.values(state.talks)) { const l = t.items[t.items.length - 1]; if (l && l.k === 'me' && !l.choice) t.items.push({ k: 'oops', text: l.text, file: l.file }); }
 
-  const save = () => { try { sessionStorage.setItem(STORE, JSON.stringify({ id: state.id, talks: state.talks })); } catch (e) {} };
+  const save = () => { try { sessionStorage.setItem(STORE, JSON.stringify({ id: state.id, talks: state.talks, quota: state.quota })); } catch (e) {} };
   const person = (id = state.id) => state.accounts.find(a => a.account_id === id);
   const talk = () => state.talks[state.id] || (state.talks[state.id] = { thread: null, items: [] });
   const shown = t => t === state.talks[state.id];
-  const held = t => t.items.some(i => i.k === 'ask') ? 'ask' : t.items.some(i => i.review === 'open') ? 'review' : '';
+  const capped = () => !!state.quota && Date.now() < state.quota.until;
+  // La pregunta sobre la tarjeta se puede contestar aunque se haya agotado el límite diario.
+  const held = t => t.items.some(i => i.k === 'ask') ? 'ask' : capped() ? 'quota' : t.items.some(i => i.review === 'open') ? 'review' : '';
   const first = a => a.customer_name.split(' ')[0];
 
   async function call(url, body) {
@@ -472,7 +489,7 @@ svg{flex:none;display:block}
     if (item.k === 'ask') { row.append(askCard(item, t)); return row; }
     if (item.k === 'oops') {
       const f = item.file, lost = f && !bytes.has(f);
-      const act = (label, go) => h('button', { class: 'text-btn', type: 'button', onclick: () => { if (live.has(t)) return; go(t.items.indexOf(item)); } }, label);
+      const act = (label, go) => h('button', { class: 'text-btn', type: 'button', disabled: capped(), onclick: () => { if (live.has(t)) return; go(t.items.indexOf(item)); } }, label);
       row.append(h('div', { class: 'say oops' },
         h('p', null, lost ? 'No hemos podido responderte y el archivo ya no está disponible. Vuelve a adjuntarlo y lo revisamos.' : f ? 'No hemos podido responderte. Puede ser la conexión o el archivo; tu mensaje sigue aquí.' : 'No hemos podido responderte. Puede ser la conexión; tu mensaje sigue aquí.'),
         lost ? act('Adjuntar de nuevo', n => {
@@ -586,7 +603,7 @@ svg{flex:none;display:block}
   }
   function start(a) {
     return h('section', { class: 'start', 'aria-labelledby': a.transactions.length > 0 && 'startTitle' },
-      a.transactions.length > 0 && [h('h2', { id: 'startTitle' }, 'Tus movimientos recientes'), h('p', null, 'Elige uno y te preparamos el mensaje.')], moves(a, 4));
+      a.transactions.length > 0 && [h('h2', { id: 'startTitle' }, 'Tus movimientos recientes'), !capped() && h('p', null, 'Elige uno y te preparamos el mensaje.')], moves(a, 4));
   }
 
   /* ---------- Estado en directo ---------- */
@@ -633,6 +650,10 @@ svg{flex:none;display:block}
     alive(body.attachment ? 2 : 1); // Subir un archivo con mala cobertura lleva su tiempo.
     try {
       const res = await fetch('/disputes/triage/stream', { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body) });
+      if (res.status === 429) {
+        const d = await res.json().catch(() => null), detail = d && typeof d.detail === 'string' ? d.detail.trim() : '';
+        throw Object.assign(new Error('HTTP 429'), { limit: { detail, after: parseInt(res.headers.get('Retry-After'), 10) || 0 } });
+      }
       if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
       const reader = res.body.getReader(), dec = new TextDecoder();
       let buf = '';
@@ -666,15 +687,16 @@ svg{flex:none;display:block}
     if (data) s.push('upload', 'Enviando tu archivo…'); else s.push('start', 'Analizando tu mensaje…');
     if (shown(t)) { log.append(s.el); toEnd(); }
     dock();
-    let r = null;
+    let r = null, limit = null;
     try {
       // El servidor pide 10 caracteres; un «gracias» en mitad del chat también es un mensaje válido.
       r = await stream({ account_id: accountId, ticket_text: text.padEnd(MIN), thread_id: t.thread, ...(data && { attachment: { filename: file.name, mime_type: file.type, data_base64: data } }) }, ctrl, d => s.push(d.step, d.label));
       if (shown(t) && !document.hidden) await s.finish();
-    } catch (e) { if (!ctrl.dropped) console.warn('NovaPay chat:', e); }
+    } catch (e) { limit = e.limit; if (!limit && !ctrl.dropped) console.warn('NovaPay chat:', e); }
     await s.leave();
     live.delete(t);
     if (ctrl.dropped) return;
+    if (limit) { limited(t, words, file, limit); return; }
     if (!r) { add(t, { k: 'oops', text: words, file }); return; }
     if (file) bytes.delete(file);
     t.thread = r.thread_id;
@@ -685,6 +707,39 @@ svg{flex:none;display:block}
       await wait(280);
       if (state.talks[accountId] === t) add(t, { k: 'ask', text: plain(r.pending_action.question) || '¿Quieres que bloqueemos tu tarjeta y te enviemos una nueva?' });
     }
+  }
+
+  /* ---------- Límites de uso (HTTP 429) ---------- */
+  // El mensaje no ha llegado a enviarse: sale de la conversación y espera en `unsent` hasta poder volver al redactor.
+  function limited(t, text, file, { detail, after }) {
+    t.items.splice(t.items.findLastIndex(isMine), 1);
+    t.unsent = { text, file };
+    const daily = after > 60;
+    if (daily) {
+      // El cupo del servidor va por días naturales en UTC, así que se renueva antes de que pasen las 24 h de Retry-After.
+      state.quota = { text: detail || 'Has alcanzado el límite diario de la demo. ¡Gracias por probar NovaPay!', until: Math.min(Date.now() + after * 1000, new Date().setUTCHours(24, 0, 0, 0)) };
+      $('speak').textContent = state.quota.text;
+      notice('');
+    } else notice(detail || 'Demasiadas solicitudes. Intenta de nuevo en unos segundos.', after || 30);
+    if (daily || shown(t)) refresh(); else save();
+    if (shown(t) && !daily && !overlaid()) { box.focus({ preventScroll: true }); box.setSelectionRange(box.value.length, box.value.length); }
+  }
+  // Devuelve al redactor lo que no se pudo enviar, sin pisar lo que se haya escrito o adjuntado después.
+  function recover() {
+    const t = talk(), u = t.unsent;
+    if (!u || held(t)) return;
+    delete t.unsent;
+    box.value = [u.text, box.value.trim()].filter(Boolean).join('\n');
+    if (!clip && u.file && bytes.has(u.file)) clip = { file: u.file, ready: true };
+    draft = null;
+  }
+  function refresh() { recover(); save(); about(); clipped(); dock(); grow(); paint(); }
+  let calm = 0;
+  function notice(text, secs) {
+    clearTimeout(calm);
+    $('noticeText').textContent = text;
+    if (text) { $('speak').textContent = text; calm = setTimeout(notice, Math.max(secs, 6) * 1000, ''); }
+    dock();
   }
 
   // Deja el caso en el historial de la consola (misma sesión del navegador) para poder resolverlo como analista.
@@ -699,7 +754,9 @@ svg{flex:none;display:block}
   // Cuando el especialista decide, la respuesta llega sola al chat.
   let polling = false;
   async function checkReviews() {
-    if (polling || document.hidden) return;
+    if (document.hidden) return;
+    if (state.quota && !capped()) { state.quota = null; if (person()) refresh(); } // Día nuevo: vuelve el redactor.
+    if (polling) return;
     polling = true;
     for (const t of Object.values(state.talks)) {
       const item = t.items.find(i => i.review === 'open');
@@ -723,7 +780,7 @@ svg{flex:none;display:block}
   function moves(a, max) {
     if (!a.transactions.length) return h('p', { class: 'hint' }, 'Todavía no tienes movimientos.');
     return h('ul', { class: 'moves' }, a.transactions.slice(0, max).map(t => h('li', null,
-      h('button', { type: 'button', onclick: () => pick(t, a) },
+      h('button', { type: 'button', disabled: capped(), onclick: () => pick(t, a) },
         h('span', { class: 'logo', 'aria-hidden': 'true' }, (t.merchant_name || '?').charAt(0).toUpperCase()),
         h('span', null, h('b', null, t.merchant_name), h('small', null, [ago(t), STATUS[t.status]].filter(Boolean).join(' · '))),
         h('span', { class: 'amt num' + (t.status === 'refunded' ? ' off' : '') }, eur(t.amount_eur))))));
@@ -876,7 +933,7 @@ svg{flex:none;display:block}
   const overlaid = () => $('sheet').open || $('lens').open;
 
   /* ---------- Redactor ---------- */
-  function grow() { box.style.height = '44px'; box.style.height = Math.min(box.scrollHeight, 168) + 'px'; }
+  function grow() { box.style.height = '44px'; box.style.height = Math.max(44, Math.min(box.scrollHeight, 168)) + 'px'; }
   function hint(text, bad = false) { $('hint').textContent = text || ''; $('hint').hidden = !text; $('hint').classList.toggle('bad', bad); }
   function dock() {
     const t = state.id && person() ? talk() : null, why = t ? held(t) : '';
@@ -885,10 +942,13 @@ svg{flex:none;display:block}
     $('clip').hidden = !clip;
     $('form').hidden = !!why;
     $('about').hidden = !!why || !draft;
+    $('notice').hidden = !!why || !$('noticeText').textContent;
     $('hold').hidden = !why;
+    $('hold').classList.toggle('quota', why === 'quota');
     if (why) {
       hint('');
-      $('hold').replaceChildren(why === 'ask' ? 'Elige una de las dos opciones para continuar.' : 'Te responderemos aquí en cuanto termine la revisión.',
+      if (why === 'quota') $('hold').replaceChildren(h('i', { 'aria-hidden': 'true' }, icon('clock')), h('p', null, state.quota.text));
+      else $('hold').replaceChildren(why === 'ask' ? 'Elige una de las dos opciones para continuar.' : 'Te responderemos aquí en cuanto termine la revisión.',
         ...(why === 'review' ? [h('button', { class: 'text-btn', type: 'button', onclick: restart }, 'Empezar otra conversación')] : []));
     }
   }
@@ -898,7 +958,7 @@ svg{flex:none;display:block}
     const file = clip ? clip.file : undefined;
     if (!file && !t.thread && text.length < MIN) { hint('Cuéntanos un poco más: qué ha pasado y con qué cargo.'); return; }
     box.value = ''; draft = clip = null;
-    about(); clipped(); grow(); hint('');
+    about(); clipped(); grow(); hint(''); notice('');
     // Un mensaje nuevo sustituye al aviso de error anterior.
     if (t.items.some(i => i.k === 'oops')) { t.items = t.items.filter(i => i.k !== 'oops'); paint(); }
     add(t, { k: 'me', text, file });
@@ -921,7 +981,7 @@ svg{flex:none;display:block}
     $('customer').value = id;
     $('initials').textContent = a.customer_name.split(/\s+/).slice(0, 2).map(w => w.charAt(0)).join('').toUpperCase();
     box.value = ''; draft = clip = null;
-    save(); about(); clipped(); grow(); hint(''); paint();
+    hint(''); refresh();
     checkReviews();
   }
   async function load() {
@@ -969,6 +1029,7 @@ svg{flex:none;display:block}
   });
   $('customer').onchange = e => choosePerson(e.target.value);
   $('fresh').onclick = restart;
+  $('closeNotice').onclick = () => { notice(''); box.focus(); };
   $('openMoves').onclick = () => { $('sheetList').replaceChildren(moves(person())); $('sheet').showModal(); };
   $('closeMoves').onclick = () => $('sheet').close();
   $('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').close(); };
