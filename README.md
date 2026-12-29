@@ -74,6 +74,11 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
   - `/chat` — **Customer Neobank Chat** (consumer-facing conversational triage with live fading status indicators, multimodal uploads + image lightbox, and inline Sí/No card-freeze confirmation cards).
 - **4x End-to-End Latency Optimization (~60 s → ~15 s):**
   Cut complex tool-calling flows by ~4x via four targeted optimizations: (1) combining function calling + structured JSON schema output to eliminate redundant LLM round-trips, (2) setting `LOW` thinking level on tool-calling loops, (3) parallelizing anti-IDOR DB lookup, Hybrid RAG, and episodic memory retrieval inside `gather_context` with `ThreadPoolExecutor`, and (4) adding a ~1 ms SQL `EXISTS` short-circuit to skip embedding/vector search when an account has no stored memories.
+- **Model Context Protocol (MCP) Server (`app/mcp/server.py` · `mcp` SDK v2):**
+  Exposes NovaPay over standard MCP (`stdio` and `streamable-http`) using all three official primitives:
+  - **6 Tools:** read-only atomic investigation tools (`search_novapay_policies`, `lookup_customer_transaction`, `get_fraud_telemetry`, `get_customer_memories`) for analyst copilots, plus coarse-grained workflow tools (`triage_dispute`, `review_dispute`) that encapsulate the full LangGraph v2 state machine without bypassing deterministic compliance guardrails (write actions like `issue_provisional_credit` or `execute_card_freeze` are never exposed standalone).
+  - **2 Resources:** `novapay://accounts` and `novapay://disputes/{thread_id}` (read-only JSON snapshots).
+  - **1 Prompt:** `investigate_dispute(account_id, merchant)` structured analyst playbook.
 - **Edge Protection & Cloud Run Rate Limiting:**
   In-memory per-IP sliding-window rate limiter returning HTTP `429 Too Many Requests` with `X-Forwarded-For` support for Google Cloud Run / reverse-proxy deployments.
 
@@ -103,6 +108,7 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
 │   ├── api/                      # FastAPI routes (/triage, /triage/stream, /review, /confirm-action) & schemas
 │   ├── core/                     # Pydantic Settings, Hexagonal AIClient (Vertex AI + Langfuse) & Rate Limiter
 │   ├── db/                       # schema.sql, seed.sql, anti-IDOR PostgreSQL repository
+│   ├── mcp/                      # Official MCP SDK v2 server (6 Tools, 2 Resources, 1 Prompt)
 │   ├── memory/                   # Long-term pgvector episodic memory store (customer_memories)
 │   ├── rag/                      # Clause-aware PDF ingestion (PyMuPDF) + Hybrid RRF retriever
 │   ├── static/                   # Dual Web UIs: index.html (Analyst Console) & chat.html (Customer Chat)
@@ -111,7 +117,7 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
 ├── docs/architecture.png         # High-resolution v2 system architecture diagram
 ├── evals/                        # 20-case golden_dataset.json, run_evals.py, rag_benchmark.py & llm_judge.py
 ├── prompts/                      # Versioned YAML prompts (extract, evidence, resolve, followup, judge)
-├── tests/                        # 34 offline pytest unit tests (risk, HITL, tools, memory, evidence, rate-limit, API)
+├── tests/                        # 39 offline pytest unit tests (risk, HITL, tools, memory, evidence, MCP, rate-limit, API)
 ├── Dockerfile                    # Multi-stage Python 3.12-slim + uv (non-root, Cloud Run ready)
 └── docker-compose.yml            # Local PostgreSQL 16 (pgvector) + Adminer
 ```
@@ -133,7 +139,7 @@ Get-Content -Raw app/db/seed.sql   | docker compose exec -T db sh -c 'psql -v ON
 uv sync
 uv run python -m app.rag.ingest
 
-# 4. Run offline unit tests (34 tests, ~1s, zero external API calls)
+# 4. Run offline unit tests (39 tests, ~1–2s, zero external API calls)
 uv run pytest -v
 
 # 5. Start the FastAPI server
@@ -163,4 +169,33 @@ curl -N -X POST http://127.0.0.1:8000/disputes/triage/stream \
     "account_id": "ACC-1001",
     "ticket_text": "Me han hecho un cargo fraudulento que no reconozco y quiero bloquear mi tarjeta."
   }'
+```
+
+### Connecting via MCP (Claude Desktop / Cursor / T3 Code)
+
+Run the MCP server directly over `stdio` (or `--transport streamable-http`):
+
+```bash
+uv run python -m app.mcp.server
+```
+
+Example MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "novapay-dispute-triage": {
+      "command": "uv",
+      "args": [
+        "--directory",
+        "/path/to/dispute-triage-agent",
+        "run",
+        "--no-sync",
+        "python",
+        "-m",
+        "app.mcp.server"
+      ]
+    }
+  }
+}
 ```
