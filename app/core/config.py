@@ -29,9 +29,13 @@ class Settings(BaseSettings):
     langfuse_secret_key: str | None = None
     langfuse_base_url: str = "https://cloud.langfuse.com"
 
-    # Per-IP sliding-window rate limiting for triage endpoints
-    rate_limit_per_minute: int = 15
+    # Dual-layer rate limiting (in-memory burst + persistent PostgreSQL daily quotas)
+    rate_limit_per_minute: int = 6
     rate_limit_window_seconds: int = 60
+    daily_limit_per_ip: int = 15
+    daily_limit_global: int = 200
+    rate_limit_bypass_localhost: bool = True
+    dev_bypass_token: str | None = None
 
     @property
     def langfuse_enabled(self) -> bool:

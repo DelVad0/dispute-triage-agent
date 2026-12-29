@@ -107,3 +107,14 @@ CREATE TABLE IF NOT EXISTS dispute_actions (
 
 CREATE INDEX IF NOT EXISTS idx_dispute_actions_account_created
     ON dispute_actions (account_id, created_at DESC);
+
+-- -----------------------------------------------------------------------------
+-- 6. Daily Usage Quota (Persistent per-IP & global daily limits across restarts)
+--    Stores only SHA-256 hashed IP keys (GDPR-friendly, no raw IPs persisted)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS daily_usage_quota (
+    usage_date    DATE NOT NULL,
+    subject_key   TEXT NOT NULL,
+    request_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (usage_date, subject_key)
+);

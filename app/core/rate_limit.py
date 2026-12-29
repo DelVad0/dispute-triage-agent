@@ -1,18 +1,44 @@
-"""Thread-safe in-memory per-IP sliding-window rate limiter for FastAPI."""
+"""Dual-layer rate limiting: in-memory per-IP burst + persistent PostgreSQL daily quotas.
+
+Protects public portfolio deployments (Cloud Run scale-to-zero) against cost spikes:
+1. Per-IP sliding window in memory (default: 6 req / 60s) stops rapid bursts.
+2. Persistent PostgreSQL daily quota (`daily_usage_quota`, storing only SHA-256
+   hashed IP keys for GDPR hygiene) survives container restarts:
+   - Per-IP daily cap (default: 15 messages/day)
+   - Global daily cap (default: 200 messages/day)
+3. Developer bypass: localhost (`127.0.0.1` / `::1`) is bypassed automatically in
+   local dev, and an optional `DEV_BYPASS_TOKEN` (`X-Dev-Token` header or
+   `?dev_token=` query param) bypasses limits in production for the owner.
+"""
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import math
 import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import HTTPException, Request, status
 
-DEFAULT_RATE_LIMIT_PER_MINUTE = 15
+DEFAULT_RATE_LIMIT_PER_MINUTE = 6
 DEFAULT_RATE_LIMIT_WINDOW_SECONDS = 60
+DEFAULT_DAILY_LIMIT_PER_IP = 15
+DEFAULT_DAILY_LIMIT_GLOBAL = 200
+LOCALHOST_IPS = frozenset({"127.0.0.1", "::1", "localhost"})
+
 RATE_LIMIT_EXCEEDED_DETAIL = "Demasiadas solicitudes. Intenta de nuevo en unos segundos."
+
+_INCREMENT_QUOTA_SQL = """
+INSERT INTO daily_usage_quota (usage_date, subject_key, request_count)
+VALUES (CURRENT_DATE, %s, 1)
+ON CONFLICT (usage_date, subject_key)
+DO UPDATE SET request_count = daily_usage_quota.request_count + 1
+RETURNING request_count;
+"""
 
 
 class InMemoryRateLimiter:
@@ -105,14 +131,101 @@ def _resolve_limiter(request: Request) -> InMemoryRateLimiter:
     return triage_rate_limiter
 
 
+def _hash_ip(client_ip: str) -> str:
+    """Return a GDPR-safe SHA-256 prefix for daily quota tracking."""
+    digest = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()[:32]
+    return f"ip:{digest}"
+
+
+def _is_dev_bypass(request: Request, client_ip: str) -> bool:
+    """Allow unrestricted usage for localhost dev and optional owner bypass token."""
+    settings = getattr(request.app.state, "settings", None)
+    bypass_localhost = (
+        getattr(settings, "rate_limit_bypass_localhost", True)
+        if settings is not None
+        else True
+    )
+    if bypass_localhost and client_ip in LOCALHOST_IPS:
+        return True
+
+    expected_token = getattr(settings, "dev_bypass_token", None) if settings is not None else None
+    if expected_token:
+        provided = (
+            request.headers.get("x-dev-token")
+            or request.query_params.get("dev_token")
+            or ""
+        )
+        if provided and hmac.compare_digest(provided, expected_token):
+            return True
+
+    return False
+
+
+def _enforce_daily_postgres_quota(
+    db_pool: Any,
+    client_ip: str,
+    per_ip_limit: int,
+    global_limit: int,
+) -> None:
+    """Enforce persistent per-IP and global daily limits in PostgreSQL."""
+    ip_key = _hash_ip(client_ip)
+    with db_pool.connection() as conn:
+        ip_row = conn.execute(_INCREMENT_QUOTA_SQL, (ip_key,)).fetchone()
+        ip_count = int(ip_row[0]) if ip_row else 0
+        if ip_count > per_ip_limit:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Has alcanzado el límite diario de la demo ({per_ip_limit} mensajes/día). "
+                    "¡Gracias por probar NovaPay!"
+                ),
+                headers={"Retry-After": "86400"},
+            )
+
+        global_row = conn.execute(_INCREMENT_QUOTA_SQL, ("global",)).fetchone()
+        global_count = int(global_row[0]) if global_row else 0
+        if global_count > global_limit:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    "La demo ha alcanzado su límite diario global de uso. "
+                    "Vuelve mañana, ¡gracias por probar NovaPay!"
+                ),
+                headers={"Retry-After": "86400"},
+            )
+
+
 def enforce_triage_rate_limit(request: Request) -> None:
-    """FastAPI dependency enforcing per-IP sliding-window rate limits on triage endpoints."""
-    limiter = _resolve_limiter(request)
+    """FastAPI dependency enforcing burst + persistent daily quotas (with dev bypass)."""
     client_ip = get_client_ip(request)
+    if _is_dev_bypass(request, client_ip):
+        return
+
+    limiter = _resolve_limiter(request)
     allowed, retry_after = limiter.check(client_ip)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=RATE_LIMIT_EXCEEDED_DETAIL,
             headers={"Retry-After": str(retry_after)},
+        )
+
+    db_pool = getattr(request.app.state, "db_pool", None)
+    if db_pool is not None:
+        settings = getattr(request.app.state, "settings", None)
+        per_ip_limit = (
+            getattr(settings, "daily_limit_per_ip", DEFAULT_DAILY_LIMIT_PER_IP)
+            if settings is not None
+            else DEFAULT_DAILY_LIMIT_PER_IP
+        )
+        global_limit = (
+            getattr(settings, "daily_limit_global", DEFAULT_DAILY_LIMIT_GLOBAL)
+            if settings is not None
+            else DEFAULT_DAILY_LIMIT_GLOBAL
+        )
+        _enforce_daily_postgres_quota(
+            db_pool=db_pool,
+            client_ip=client_ip,
+            per_ip_limit=per_ip_limit,
+            global_limit=global_limit,
         )
