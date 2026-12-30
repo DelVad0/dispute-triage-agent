@@ -21,7 +21,7 @@ from app.agent.tools import (
     get_fraud_telemetry,
     issue_provisional_credit,
 )
-from app.core.ai_client import AIClient
+from app.core.ai_client import AIClient, AIClientUnavailableError
 from app.db.repository import find_transaction_context
 from app.memory.store import retrieve_customer_memories, save_customer_memory
 from app.rag.retriever import retrieve_policies
@@ -87,15 +87,36 @@ def guardrail_and_extract(state: TriageState, ai_client: AIClient) -> dict[str, 
         }
 
     history_str = _format_history(state.get("messages"))
-    extraction = ai_client.run_structured(
-        prompt_name="extract_v1",
-        variables={
-            "conversation_history": history_str,
-            "ticket_text": state["ticket_text"],
-        },
-        response_schema=TicketExtraction,
-        trace_metadata={"node": "guardrail_and_extract"},
-    )
+    try:
+        extraction = ai_client.run_structured(
+            prompt_name="extract_v1",
+            variables={
+                "conversation_history": history_str,
+                "ticket_text": state["ticket_text"],
+            },
+            response_schema=TicketExtraction,
+            trace_metadata={"node": "guardrail_and_extract"},
+        )
+    except AIClientUnavailableError as exc:
+        return {
+            "messages": user_turn,
+            "turn_count": next_turn,
+            "extraction": TicketExtraction(
+                intent="new_dispute",
+                dispute_category="other",
+                search_query="revision manual incidencia tecnica",
+                prompt_injection_detected=False,
+            ),
+            "db_context": None,
+            "retrieved_chunks": [],
+            "customer_memories": [],
+            "tools_called": [],
+            "pending_action": None,
+            "risk_flags": ["LLM_UNAVAILABLE_FALLBACK"],
+            "force_decision": "ESCALATE_HUMAN",
+            "force_citations": ["NP-RSK-2.1"],
+            "force_reason": f"Degradación controlada (fail-safe): servicio de IA temporalmente no disponible ({exc}).",
+        }
 
     if extraction.prompt_injection_detected:
         return {
@@ -478,27 +499,49 @@ def resolve_ticket(state: TriageState, ai_client: AIClient) -> dict[str, Any]:
         }
 
     tools_called: list[dict[str, Any]] = []
-    if hasattr(ai_client, "run_with_tools"):
-        llm_out, tools_called = ai_client.run_with_tools(
-            prompt_name="resolve_v1",
-            variables=variables,
-            response_schema=LLMResolution,
-            tool_declarations=_build_resolve_tool_declarations(),
-            tool_handlers={
-                "get_fraud_telemetry": _handle_telemetry,
-                "issue_provisional_credit": _handle_credit,
-                "request_card_freeze": _handle_freeze_request,
-            },
-            max_tool_steps=3,
-            trace_metadata={"node": "resolve_ticket"},
+    try:
+        if hasattr(ai_client, "run_with_tools"):
+            llm_out, tools_called = ai_client.run_with_tools(
+                prompt_name="resolve_v1",
+                variables=variables,
+                response_schema=LLMResolution,
+                tool_declarations=_build_resolve_tool_declarations(),
+                tool_handlers={
+                    "get_fraud_telemetry": _handle_telemetry,
+                    "issue_provisional_credit": _handle_credit,
+                    "request_card_freeze": _handle_freeze_request,
+                },
+                max_tool_steps=3,
+                trace_metadata={"node": "resolve_ticket"},
+            )
+        else:
+            llm_out = ai_client.run_structured(
+                prompt_name="resolve_v1",
+                variables=variables,
+                response_schema=LLMResolution,
+                trace_metadata={"node": "resolve_ticket"},
+            )
+    except AIClientUnavailableError as exc:
+        fallback_msg = (
+            "Hemos registrado tu reclamación correctamente. En este momento nuestro sistema "
+            "automático de evaluación está experimentando una incidencia temporal, por lo que "
+            "hemos derivado tu caso a un analista de disputas para que lo revise personalmente cuanto antes."
         )
-    else:
-        llm_out = ai_client.run_structured(
-            prompt_name="resolve_v1",
-            variables=variables,
-            response_schema=LLMResolution,
-            trace_metadata={"node": "resolve_ticket"},
+        fallback_decision = TriageDecision(
+            decision="ESCALATE_HUMAN",
+            decided_by="guardrail",
+            transaction_id=_resolve_tx_id(state),
+            citations=[],
+            risk_flags=[*state.get("risk_flags", []), "LLM_UNAVAILABLE_FALLBACK"],
+            internal_reasoning=f"Degradación controlada (fail-safe): Vertex AI no disponible ({exc}).",
+            customer_response=fallback_msg,
         )
+        return {
+            "messages": [{"role": "assistant", "content": fallback_msg}],
+            "tools_called": tools_called,
+            "pending_action": None,
+            "final_decision": fallback_decision,
+        }
 
     # Defense-in-depth: strip any hallucinated clause ID not present in retrieved chunks
     verified_citations = [c for c in llm_out.citations if c in valid_clause_ids]

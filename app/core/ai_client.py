@@ -10,7 +10,9 @@ Architectural rationale (Hexagonal / SOLID):
 from __future__ import annotations
 
 import logging
+import random
 import re
+import time
 from collections.abc import Callable
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
@@ -18,16 +20,36 @@ from typing import Any, Literal, TypeVar
 
 import yaml
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 from langfuse import Langfuse, propagate_attributes
 from pydantic import BaseModel, Field
 
 from app.core.config import Settings, get_settings
+from app.core.pii import redact_pii, redact_value
 
 T = TypeVar("T", bound=BaseModel)
 
 PROMPTS_DIR = Path("prompts")
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
+RETRYABLE_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+logger = logging.getLogger("novapay.ai_client")
+
+
+class AIClientUnavailableError(RuntimeError):
+    """Raised when Vertex AI remains unavailable after transient retries."""
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    """Return True only for retryable transient/network/rate-limit errors (never 400/403)."""
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    if isinstance(exc, genai_errors.APIError):
+        code = getattr(exc, "code", None)
+        return code in RETRYABLE_HTTP_STATUSES
+    status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    return status_code in RETRYABLE_HTTP_STATUSES
 
 
 class _IgnoreNonTextPartsWarning(logging.Filter):
@@ -93,9 +115,15 @@ class AIClient:
         self,
         settings: Settings | None = None,
         prompts_dir: Path = PROMPTS_DIR,
+        max_retries: int = 2,
+        retry_base_delay: float = 0.6,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self.settings = settings or get_settings()
         self.prompts_dir = prompts_dir
+        self.max_retries = max(0, max_retries)
+        self.retry_base_delay = retry_base_delay
+        self._sleep = sleep_fn
         self._prompt_cache: dict[str, PromptTemplate] = {}
 
         self._genai = genai.Client(
@@ -111,6 +139,33 @@ class AIClient:
                 secret_key=self.settings.langfuse_secret_key,
                 base_url=self.settings.langfuse_base_url,
             )
+
+    def _call_with_retry(self, fn: Callable[[], Any], operation: str) -> Any:
+        """Execute a Vertex AI call with exponential backoff + jitter on transient errors."""
+        last_exc: Exception | None = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                return fn()
+            except Exception as exc:
+                last_exc = exc
+                if not _is_transient_error(exc):
+                    raise
+                if attempt >= self.max_retries:
+                    break
+                delay = self.retry_base_delay * (2**attempt) + random.uniform(0.0, 0.25)
+                logger.warning(
+                    "Transient Vertex AI error on %s (attempt %d/%d): %s. Retrying in %.2fs.",
+                    operation,
+                    attempt + 1,
+                    self.max_retries + 1,
+                    exc,
+                    delay,
+                )
+                self._sleep(delay)
+
+        raise AIClientUnavailableError(
+            f"Vertex AI unavailable during {operation} after {self.max_retries + 1} attempts: {last_exc}"
+        ) from last_exc
 
     def load_prompt(self, prompt_name: str) -> PromptTemplate:
         """Load and Pydantic-validate `prompts/<prompt_name>.yaml` (cached in memory)."""
@@ -131,7 +186,8 @@ class AIClient:
     ) -> T:
         """Execute a versioned prompt against Vertex AI and return a validated Pydantic object."""
         prompt = self.load_prompt(prompt_name)
-        user_message = prompt.render_user(variables)
+        redaction = redact_pii(prompt.render_user(variables))
+        user_message = redaction.redacted_text
         model_name = prompt.model or self.settings.llm_model
 
         obs_metadata = {
@@ -140,6 +196,8 @@ class AIClient:
             "prompt_file": f"{prompt_name}.yaml",
             **(trace_metadata or {}),
         }
+        if redaction.had_pii:
+            obs_metadata["pii_redacted"] = redaction.findings
 
         model_params: dict[str, Any] = {"temperature": prompt.temperature}
         if prompt.thinking_level is not None:
@@ -166,16 +224,19 @@ class AIClient:
         )
 
         with obs_ctx as generation:
-            response = self._genai.models.generate_content(
-                model=model_name,
-                contents=user_message,
-                config=types.GenerateContentConfig(
-                    system_instruction=prompt.system,
-                    temperature=prompt.temperature,
-                    thinking_config=thinking_config,
-                    response_mime_type="application/json",
-                    response_schema=response_schema,
+            response = self._call_with_retry(
+                lambda: self._genai.models.generate_content(
+                    model=model_name,
+                    contents=user_message,
+                    config=types.GenerateContentConfig(
+                        system_instruction=prompt.system,
+                        temperature=prompt.temperature,
+                        thinking_config=thinking_config,
+                        response_mime_type="application/json",
+                        response_schema=response_schema,
+                    ),
                 ),
+                operation=f"run_structured:{prompt_name}",
             )
             parsed = response_schema.model_validate_json(_extract_response_text(response))
 
@@ -208,7 +269,8 @@ class AIClient:
     ) -> T:
         """Analyze an image/PDF attachment alongside text using Vertex AI multimodal input."""
         prompt = self.load_prompt(prompt_name)
-        user_message = prompt.render_user(variables)
+        redaction = redact_pii(prompt.render_user(variables))
+        user_message = redaction.redacted_text
         model_name = prompt.model or self.settings.llm_model
 
         obs_metadata = {
@@ -219,6 +281,8 @@ class AIClient:
             "attachment_bytes": len(file_bytes),
             **(trace_metadata or {}),
         }
+        if redaction.had_pii:
+            obs_metadata["pii_redacted"] = redaction.findings
         model_params: dict[str, Any] = {"temperature": prompt.temperature}
         if prompt.thinking_level is not None:
             model_params["thinking_level"] = prompt.thinking_level
@@ -252,16 +316,19 @@ class AIClient:
         )
 
         with obs_ctx as generation:
-            response = self._genai.models.generate_content(
-                model=model_name,
-                contents=[multimodal_content],
-                config=types.GenerateContentConfig(
-                    system_instruction=prompt.system,
-                    temperature=prompt.temperature,
-                    thinking_config=thinking_config,
-                    response_mime_type="application/json",
-                    response_schema=response_schema,
+            response = self._call_with_retry(
+                lambda: self._genai.models.generate_content(
+                    model=model_name,
+                    contents=[multimodal_content],
+                    config=types.GenerateContentConfig(
+                        system_instruction=prompt.system,
+                        temperature=prompt.temperature,
+                        thinking_config=thinking_config,
+                        response_mime_type="application/json",
+                        response_schema=response_schema,
+                    ),
                 ),
+                operation=f"run_multimodal_structured:{prompt_name}",
             )
             parsed = response_schema.model_validate_json(_extract_response_text(response))
 
@@ -301,7 +368,8 @@ class AIClient:
           matching `response_schema` so downstream code always receives a validated Pydantic object.
         """
         prompt = self.load_prompt(prompt_name)
-        user_message = prompt.render_user(variables)
+        redaction = redact_pii(prompt.render_user(variables))
+        user_message = redaction.redacted_text
         model_name = prompt.model or self.settings.llm_model
 
         thinking_config = (
@@ -326,6 +394,8 @@ class AIClient:
             "prompt_file": f"{prompt_name}.yaml",
             **(trace_metadata or {}),
         }
+        if redaction.had_pii:
+            obs_metadata["pii_redacted"] = redaction.findings
         model_params: dict[str, Any] = {"temperature": prompt.temperature}
         if prompt.thinking_level is not None:
             model_params["thinking_level"] = prompt.thinking_level
@@ -351,17 +421,20 @@ class AIClient:
         with obs_ctx as generation:
             for step in range(max_tool_steps + 1):
                 allow_tools = step < max_tool_steps
-                response = self._genai.models.generate_content(
-                    model=model_name,
-                    contents=contents,
-                    config=types.GenerateContentConfig(
-                        system_instruction=prompt.system,
-                        temperature=prompt.temperature,
-                        thinking_config=thinking_config,
-                        tools=[tool_config] if allow_tools else None,
-                        response_mime_type="application/json",
-                        response_schema=response_schema,
+                response = self._call_with_retry(
+                    lambda _allow=allow_tools: self._genai.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=types.GenerateContentConfig(
+                            system_instruction=prompt.system,
+                            temperature=prompt.temperature,
+                            thinking_config=thinking_config,
+                            tools=[tool_config] if _allow else None,
+                            response_mime_type="application/json",
+                            response_schema=response_schema,
+                        ),
                     ),
+                    operation=f"run_with_tools:{prompt_name}:step_{step + 1}",
                 )
                 usage = getattr(response, "usage_metadata", None)
                 if usage is not None:
@@ -455,7 +528,7 @@ class AIClient:
             with self._langfuse.start_as_current_observation(
                 name=name,
                 as_type="agent",
-                input=input_data,
+                input=redact_value(input_data),
                 metadata=metadata,
             ) as span:
                 yield span

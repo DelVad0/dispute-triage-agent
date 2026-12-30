@@ -79,8 +79,11 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
   - **6 Tools:** read-only atomic investigation tools (`search_novapay_policies`, `lookup_customer_transaction`, `get_fraud_telemetry`, `get_customer_memories`) for analyst copilots, plus coarse-grained workflow tools (`triage_dispute`, `review_dispute`) that encapsulate the full LangGraph v2 state machine without bypassing deterministic compliance guardrails (write actions like `issue_provisional_credit` or `execute_card_freeze` are never exposed standalone).
   - **2 Resources:** `novapay://accounts` and `novapay://disputes/{thread_id}` (read-only JSON snapshots).
   - **1 Prompt:** `investigate_dispute(account_id, merchant)` structured analyst playbook.
+- **GDPR / PCI-DSS PII Redaction & Fail-Safe Resilience (`app/core/pii.py`, `app/core/ai_client.py`):**
+  - Pure-Python (`<1 ms`, 0 LLM) redaction layer inside the hexagonal `AIClient` boundary masks Luhn-validated payment card PANs (`[REDACTED_CARD_****1234]`), mod-97 European/Spanish IBANs, mod-23 Spanish DNI/NIE, emails, and phone numbers **before** payloads reach Vertex AI or Langfuse (recording only anonymized counts in trace metadata).
+  - Selective exponential backoff with random jitter on transient Vertex AI errors (`429/5xx`, fail-fast on `400/403`), paired with **fail-safe degradation** in LangGraph nodes (`guardrail_and_extract`, `resolve_ticket`) that escalates to `ESCALATE_HUMAN` (`LLM_UNAVAILABLE_FALLBACK`) instead of crashing with HTTP 500 or failing open.
 - **Edge Protection & Cloud Run Rate Limiting:**
-  In-memory per-IP sliding-window rate limiter returning HTTP `429 Too Many Requests` with `X-Forwarded-For` support for Google Cloud Run / reverse-proxy deployments.
+  Dual-layer protection: per-IP sliding window (`6 req/min`) + persistent PostgreSQL daily quotas (`15/day` per SHA-256 hashed IP, `200/day` global in `daily_usage_quota`) with automatic localhost developer bypass and optional `DEV_BYPASS_TOKEN`.
 
 ---
 
@@ -106,7 +109,7 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
 ├── app/
 │   ├── agent/                    # LangGraph v2 StateGraph (graph, nodes, tools, schemas, state)
 │   ├── api/                      # FastAPI routes (/triage, /triage/stream, /review, /confirm-action) & schemas
-│   ├── core/                     # Pydantic Settings, Hexagonal AIClient (Vertex AI + Langfuse) & Rate Limiter
+│   ├── core/                     # Settings, Hexagonal AIClient (retries), GDPR PII Redaction & Rate Limiter
 │   ├── db/                       # schema.sql, seed.sql, anti-IDOR PostgreSQL repository
 │   ├── mcp/                      # Official MCP SDK v2 server (6 Tools, 2 Resources, 1 Prompt)
 │   ├── memory/                   # Long-term pgvector episodic memory store (customer_memories)
@@ -117,7 +120,7 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
 ├── docs/architecture.png         # High-resolution v2 system architecture diagram
 ├── evals/                        # 20-case golden_dataset.json, run_evals.py, rag_benchmark.py & llm_judge.py
 ├── prompts/                      # Versioned YAML prompts (extract, evidence, resolve, followup, judge)
-├── tests/                        # 39 offline pytest unit tests (risk, HITL, tools, memory, evidence, MCP, rate-limit, API)
+├── tests/                        # 50 offline pytest unit tests (risk, HITL, tools, memory, evidence, MCP, PII, resilience, rate-limit)
 ├── Dockerfile                    # Multi-stage Python 3.12-slim + uv (non-root, Cloud Run ready)
 └── docker-compose.yml            # Local PostgreSQL 16 (pgvector) + Adminer
 ```
@@ -139,7 +142,7 @@ Get-Content -Raw app/db/seed.sql   | docker compose exec -T db sh -c 'psql -v ON
 uv sync
 uv run python -m app.rag.ingest
 
-# 4. Run offline unit tests (39 tests, ~1–2s, zero external API calls)
+# 4. Run offline unit tests (50 tests, ~1–2s, zero external API calls)
 uv run pytest -v
 
 # 5. Start the FastAPI server
