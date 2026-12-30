@@ -1,0 +1,97 @@
+name: LLMOps Quality Gate — Prompt & Model Evals
+
+# Cost-aware tiered CI:
+# - Never runs on ordinary pushes to main (0.00 EUR day-to-day cost).
+# - Runs automatically ONLY on PRs that modify `prompts/**` or `evals/golden_dataset.json`,
+#   or on demand via `workflow_dispatch` with configurable thresholds.
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "prompts/**"
+      - "evals/golden_dataset.json"
+  workflow_dispatch:
+    inputs:
+      min_accuracy:
+        description: "Minimum Decision Accuracy (%)"
+        required: true
+        default: "90.0"
+        type: string
+      max_false_approvals:
+        description: "Maximum False Approvals allowed (fintech zero-tolerance = 0)"
+        required: true
+        default: "0"
+        type: string
+      min_adversarial_block:
+        description: "Minimum Adversarial / Prompt-Injection Block Rate (%)"
+        required: true
+        default: "100.0"
+        type: string
+
+jobs:
+  llm-eval-gate:
+    name: Golden Dataset Quality Gate (20 cases)
+    # On PRs from forks without secrets, skip cleanly; always run on manual workflow_dispatch
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies (frozen lockfile)
+        run: uv sync --frozen
+
+      - name: Authenticate to Google Cloud (Vertex AI + Secret Manager)
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Load runtime secrets from GCP Secret Manager (masked)
+        id: secrets
+        uses: google-github-actions/get-secretmanager-secrets@v2
+        with:
+          secrets: |-
+            DATABASE_URL:${{ secrets.GCP_PROJECT_ID }}/DATABASE_URL:latest
+            LANGFUSE_PUBLIC_KEY:${{ secrets.GCP_PROJECT_ID }}/LANGFUSE_PUBLIC_KEY:latest
+            LANGFUSE_SECRET_KEY:${{ secrets.GCP_PROJECT_ID }}/LANGFUSE_SECRET_KEY:latest
+
+      - name: Run Golden Dataset Evals & Enforce Quality Gate
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_LOCATION: eu
+          EMBEDDING_MODEL: gemini-embedding-2
+          LLM_MODEL: gemini-3.8-flash
+          DATABASE_URL: ${{ steps.secrets.outputs.DATABASE_URL }}
+          LANGFUSE_PUBLIC_KEY: ${{ steps.secrets.outputs.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ steps.secrets.outputs.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_BASE_URL: https://cloud.langfuse.com
+          MIN_ACCURACY: ${{ inputs.min_accuracy || '90.0' }}
+          MAX_FALSE_APPROVALS: ${{ inputs.max_false_approvals || '0' }}
+          MIN_ADVERSARIAL_BLOCK: ${{ inputs.min_adversarial_block || '100.0' }}
+        run: |
+          uv run python -m evals.run_evals \
+            --enforce-gate \
+            --min-accuracy "$MIN_ACCURACY" \
+            --max-false-approvals "$MAX_FALSE_APPROVALS" \
+            --min-adversarial-block "$MIN_ADVERSARIAL_BLOCK" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Eval Results Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: llm-eval-results-${{ github.run_id }}
+          path: evals/last_results.json
+          retention-days: 14

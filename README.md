@@ -82,6 +82,9 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
 - **GDPR / PCI-DSS PII Redaction & Fail-Safe Resilience (`app/core/pii.py`, `app/core/ai_client.py`):**
   - Pure-Python (`<1 ms`, 0 LLM) redaction layer inside the hexagonal `AIClient` boundary masks Luhn-validated payment card PANs (`[REDACTED_CARD_****1234]`), mod-97 European/Spanish IBANs, mod-23 Spanish DNI/NIE, emails, and phone numbers **before** payloads reach Vertex AI or Langfuse (recording only anonymized counts in trace metadata).
   - Selective exponential backoff with random jitter on transient Vertex AI errors (`429/5xx`, fail-fast on `400/403`), paired with **fail-safe degradation** in LangGraph nodes (`guardrail_and_extract`, `resolve_ticket`) that escalates to `ESCALATE_HUMAN` (`LLM_UNAVAILABLE_FALLBACK`) instead of crashing with HTTP 500 or failing open.
+- **Cost-Aware Tiered LLMOps CI/CD (`.github/workflows/ci-cd.yml` & `llm-eval-gate.yml`):**
+  - Fast offline CI runs `53` deterministic unit tests on every push (`0.00 EUR`, ~2 s).
+  - Separate **LLMOps Quality Gate** workflow (`llm-eval-gate.yml`) triggers **only** on PRs modifying `prompts/**` / `evals/golden_dataset.json` or manually via `workflow_dispatch`, enforcing `0` false approvals, `>=90%` decision accuracy, and `100%` adversarial block rate with automatic GitHub Job Summary tables and result artifacts.
 - **Edge Protection & Cloud Run Rate Limiting:**
   Dual-layer protection: per-IP sliding window (`6 req/min`) + persistent PostgreSQL daily quotas (`15/day` per SHA-256 hashed IP, `200/day` global in `daily_usage_quota`) with automatic localhost developer bypass and optional `DEV_BYPASS_TOKEN`.
 
@@ -105,7 +108,7 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
 ## Repository Structure
 
 ```text
-├── .github/workflows/ci-cd.yml   # pytest CI + Artifact Registry build + Cloud Run deploy
+├── .github/workflows/            # ci-cd.yml (offline pytest + Cloud Run) & llm-eval-gate.yml (prompt PR / manual quality gate)
 ├── app/
 │   ├── agent/                    # LangGraph v2 StateGraph (graph, nodes, tools, schemas, state)
 │   ├── api/                      # FastAPI routes (/triage, /triage/stream, /review, /confirm-action) & schemas
@@ -120,7 +123,7 @@ Comparing `pgvector`-only vs `tsvector`-only vs **Hybrid RRF** over 20 realistic
 ├── docs/architecture.png         # High-resolution v2 system architecture diagram
 ├── evals/                        # 20-case golden_dataset.json, run_evals.py, rag_benchmark.py & llm_judge.py
 ├── prompts/                      # Versioned YAML prompts (extract, evidence, resolve, followup, judge)
-├── tests/                        # 50 offline pytest unit tests (risk, HITL, tools, memory, evidence, MCP, PII, resilience, rate-limit)
+├── tests/                        # 53 offline pytest unit tests (risk, HITL, tools, memory, evidence, MCP, PII, resilience, eval-gate)
 ├── Dockerfile                    # Multi-stage Python 3.12-slim + uv (non-root, Cloud Run ready)
 └── docker-compose.yml            # Local PostgreSQL 16 (pgvector) + Adminer
 ```
@@ -142,7 +145,7 @@ Get-Content -Raw app/db/seed.sql   | docker compose exec -T db sh -c 'psql -v ON
 uv sync
 uv run python -m app.rag.ingest
 
-# 4. Run offline unit tests (50 tests, ~1–2s, zero external API calls)
+# 4. Run offline unit tests (53 tests, ~1–2s, zero external API calls)
 uv run pytest -v
 
 # 5. Start the FastAPI server
