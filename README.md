@@ -3,6 +3,7 @@
 Production-oriented **AI Engineering** backend for fintech card-dispute and fraud triage, built with **FastAPI**, **LangGraph (Dual HITL + Bounded Tool Calling)**, **PostgreSQL (`pgvector` + `tsvector` Hybrid RAG & Episodic Memory)**, **Google Vertex AI (EU multi-region)**, **Langfuse**, **Docker**, and **GitHub Actions → Google Cloud Run**.
 
 https://github.com/user-attachments/assets/18e83b10-1b71-4295-af5b-6805e889c44d
+
 ---
 
 ## Architecture (v2 LangGraph StateGraph)
