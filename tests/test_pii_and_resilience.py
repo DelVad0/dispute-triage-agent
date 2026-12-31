@@ -346,7 +346,7 @@ def test_memory_and_rag_embeddings_redact_pii_and_respect_eval_disable(monkeypat
     assert _record_action("ACC-1001", "eval-123", "TXN-9002", "ISSUE_PROVISIONAL_CREDIT", "eval") is False
 
 
-def test_triage_route_clears_stale_evidence_analysis_on_followup_turn():
+def test_invalid_evidence_is_purged_in_graph_while_valid_evidence_persists_across_turns():
     from contextlib import nullcontext
 
     from fastapi import FastAPI
@@ -355,6 +355,30 @@ def test_triage_route_clears_stale_evidence_analysis_on_followup_turn():
     from app.agent.schemas import TriageDecision
     from app.api.routes import router
 
+    # 1. Poisoned or unavailable attachments are purged immediately inside guardrail_and_extract
+    out_unavail = guardrail_and_extract(
+        {
+            "ticket_text": "Adjunto captura",
+            "account_id": "ACC-1005",
+            "evidence_analysis": {"evidence_unavailable": True, "red_flags": ["EVIDENCE_LLM_UNAVAILABLE"]},
+        },
+        ai_client=SimpleNamespace(),
+    )
+    assert out_unavail["evidence_analysis"] is None
+    assert out_unavail["force_decision"] == "ESCALATE_HUMAN"
+
+    out_inj = guardrail_and_extract(
+        {
+            "ticket_text": "Adjunto factura",
+            "account_id": "ACC-1005",
+            "evidence_analysis": {"prompt_injection_detected": True},
+        },
+        ai_client=SimpleNamespace(),
+    )
+    assert out_inj["evidence_analysis"] is None
+    assert out_inj["force_decision"] == "ESCALATE_HUMAN"
+
+    # 2. A follow-up turn without a new file omits `evidence_analysis` so valid prior evidence is preserved
     received_inputs: list[dict] = []
 
     class _CaptureGraph:
@@ -373,7 +397,6 @@ def test_triage_route_clears_stale_evidence_analysis_on_followup_turn():
                     internal_reasoning="ok",
                     customer_response="Aprobado.",
                 ),
-                "evidence_analysis": inp.get("evidence_analysis"),
             }
 
     app = FastAPI()
@@ -387,10 +410,9 @@ def test_triage_route_clears_stale_evidence_analysis_on_followup_turn():
         json={
             "account_id": "ACC-1001",
             "thread_id": "ticket-existing",
-            "ticket_text": "¿Cómo va mi reclamación de Zara Online?",
+            "ticket_text": "Es el pedido de 115 EUR de hace un mes.",
         },
         headers={"X-Forwarded-For": "127.0.0.1"},
     )
     assert resp.status_code == 200
-    assert "evidence_analysis" in received_inputs[0]
-    assert received_inputs[0]["evidence_analysis"] is None
+    assert "evidence_analysis" not in received_inputs[0]
