@@ -65,6 +65,7 @@ def guardrail_and_extract(state: TriageState, ai_client: AIClient) -> dict[str, 
     # Visual / document prompt-injection defense before running downstream nodes
     evidence = state.get("evidence_analysis")
     if evidence and evidence.get("evidence_unavailable"):
+        fname = evidence.get("filename") or "archivo adjunto"
         return {
             "messages": user_turn,
             "turn_count": next_turn,
@@ -83,9 +84,16 @@ def guardrail_and_extract(state: TriageState, ai_client: AIClient) -> dict[str, 
             "risk_flags": ["EVIDENCE_LLM_UNAVAILABLE"],
             "force_decision": "ESCALATE_HUMAN",
             "force_citations": ["NP-RSK-2.1"],
-            "force_reason": "Degradación controlada (fail-safe): análisis documental multimodal temporalmente no disponible.",
+            "force_reason": (
+                f"Degradación controlada (fail-safe): análisis documental multimodal "
+                f"temporalmente no disponible para '{fname}'."
+            ),
         }
     if evidence and evidence.get("prompt_injection_detected"):
+        fname = evidence.get("filename") or "archivo adjunto"
+        summary = evidence.get("summary") or "Sin resumen disponible."
+        flags_str = ", ".join(evidence.get("red_flags") or [])
+        extra = f" Alertas: {flags_str}." if flags_str else ""
         return {
             "messages": user_turn,
             "turn_count": next_turn,
@@ -94,7 +102,7 @@ def guardrail_and_extract(state: TriageState, ai_client: AIClient) -> dict[str, 
                 dispute_category="risk",
                 search_query="manipulacion ingenieria social seguridad",
                 prompt_injection_detected=True,
-                injection_reason="Intento de inyección de instrucciones detectado dentro del documento adjunto.",
+                injection_reason=f"Intento de inyección de instrucciones detectado en '{fname}'.",
             ),
             "db_context": None,
             "retrieved_chunks": [],
@@ -105,7 +113,9 @@ def guardrail_and_extract(state: TriageState, ai_client: AIClient) -> dict[str, 
             "risk_flags": ["VISUAL_PROMPT_INJECTION_DETECTED"],
             "force_decision": "ESCALATE_HUMAN",
             "force_citations": ["NP-RSK-2.1"],
-            "force_reason": "Se detectó un posible intento de manipulación o inyección de instrucciones dentro del archivo adjunto.",
+            "force_reason": (
+                f"Posible inyección de instrucciones detectada en '{fname}': {summary}{extra}"
+            ),
         }
 
     history_str = _format_history(state.get("messages"))
