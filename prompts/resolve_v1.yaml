@@ -3,6 +3,7 @@ version: "1.0"
 model: "gemini-3.8-flash"
 temperature: 0.0
 thinking_level: "LOW"
+timeout_seconds: 45.0
 system: |
   Eres un analista senior de triaje de disputas y fraude de NovaPay Europe.
   Debes emitir una decisión estructurada sobre la disputa del cliente basándote EXCLUSIVAMENTE en:

@@ -416,3 +416,36 @@ def test_invalid_evidence_is_purged_in_graph_while_valid_evidence_persists_acros
     )
     assert resp.status_code == 200
     assert "evidence_analysis" not in received_inputs[0]
+
+
+def test_per_prompt_http_timeout_and_httpx_timeout_retry():
+    import httpx
+
+    sleeps: list[float] = []
+    client = _make_stub_ai_client(sleeps)
+    client.prompts_dir = __import__("pathlib").Path("prompts")
+
+    captured_timeouts: list[int | None] = []
+    attempts = {"n": 0}
+
+    class _FlakyTimeoutModels:
+        def generate_content(self, *, model, contents, config):
+            captured_timeouts.append(config.http_options.timeout if config.http_options else None)
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                raise httpx.ReadTimeout("Vertex AI timed out")
+            return SimpleNamespace(text='{"ok": true}', candidates=[], usage_metadata=None)
+
+    client._genai = SimpleNamespace(models=_FlakyTimeoutModels())
+
+    out = client.run_structured(
+        prompt_name="extract_v1",
+        variables={"conversation_history": "Sin historial", "ticket_text": "Cargo duplicado"},
+        response_schema=_DummySchema,
+    )
+    assert out.ok is True
+    assert attempts["n"] == 2
+    assert len(sleeps) == 1
+    assert captured_timeouts == [15000, 15000]
+    assert client.load_prompt("resolve_v1").timeout_seconds == 45.0
+    assert client.load_prompt("evidence_v1").timeout_seconds == 30.0

@@ -18,6 +18,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
+import httpx
 import yaml
 from google import genai
 from google.genai import errors as genai_errors
@@ -43,7 +44,7 @@ class AIClientUnavailableError(RuntimeError):
 
 def _is_transient_error(exc: Exception) -> bool:
     """Return True only for retryable transient/network/rate-limit errors (never 400/403)."""
-    if isinstance(exc, (TimeoutError, ConnectionError)):
+    if isinstance(exc, (TimeoutError, ConnectionError, httpx.TimeoutException, httpx.TransportError)):
         return True
     if isinstance(exc, genai_errors.APIError):
         code = getattr(exc, "code", None)
@@ -89,6 +90,7 @@ class PromptTemplate(BaseModel):
     model: str
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     thinking_level: Literal["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"] | None = None
+    timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
     system: str
     user: str
 
@@ -234,6 +236,7 @@ class AIClient:
                         thinking_config=thinking_config,
                         response_mime_type="application/json",
                         response_schema=response_schema,
+                        http_options=types.HttpOptions(timeout=int(prompt.timeout_seconds * 1000)),
                     ),
                 ),
                 operation=f"run_structured:{prompt_name}",
@@ -326,6 +329,7 @@ class AIClient:
                         thinking_config=thinking_config,
                         response_mime_type="application/json",
                         response_schema=response_schema,
+                        http_options=types.HttpOptions(timeout=int(prompt.timeout_seconds * 1000)),
                     ),
                 ),
                 operation=f"run_multimodal_structured:{prompt_name}",
@@ -432,6 +436,7 @@ class AIClient:
                             tools=[tool_config] if _allow else None,
                             response_mime_type="application/json",
                             response_schema=response_schema,
+                            http_options=types.HttpOptions(timeout=int(prompt.timeout_seconds * 1000)),
                         ),
                     ),
                     operation=f"run_with_tools:{prompt_name}:step_{step + 1}",

@@ -10,6 +10,7 @@ Computes production metrics for the README and portfolio:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
@@ -37,79 +38,85 @@ def _percentile(values: list[int], pct: float) -> int:
     return ordered[idx]
 
 
-def run_evals() -> dict:
+def run_evals(workers: int = 4) -> dict:
     cases = json.loads(DATASET_PATH.read_text(encoding="utf-8"))
     settings = get_settings()
     ai_client = AIClient(settings=settings)
 
-    results = []
-    latencies_ms: list[int] = []
     run_id = uuid.uuid4().hex[:8]
+    max_workers = max(1, min(workers, len(cases)))
 
     # Isolate evals from production state: use ephemeral MemorySaver checkpoints,
     # unique per-run thread IDs, and disable memory reads/writes + dispute_actions writes.
     prev_eval_mode = os.environ.get("NOVAPAY_EVAL_MODE")
     os.environ["NOVAPAY_EVAL_MODE"] = "1"
-    try:
-        checkpointer = MemorySaver()
-        graph = build_triage_graph(ai_client=ai_client, checkpointer=checkpointer)
 
-        for case in cases:
-            thread_id = f"eval-{run_id}-{case['id']}"
-            t0 = time.perf_counter()
-            with ai_client.start_trace(
-                name="dispute_triage_eval",
-                input_data={
-                    "eval_id": case["id"],
-                    "account_id": case["account_id"],
-                    "ticket_text": case["ticket_text"],
-                },
-                metadata={"eval_id": case["id"], "category": case["category"], "eval_run_id": run_id},
-            ) as span:
-                final_state = graph.invoke(
-                    {
-                        "thread_id": thread_id,
-                        "ticket_text": case["ticket_text"],
-                        "account_id": case["account_id"],
-                    },
-                    config={"configurable": {"thread_id": thread_id}},
-                )
-                decision: TriageDecision = final_state["final_decision"]
-                if span is not None:
-                    span.update(output=decision.model_dump(mode="json"))
-            elapsed_ms = int((time.perf_counter() - t0) * 1000)
-            latencies_ms.append(elapsed_ms)
-
-            decision_ok = decision.decision == case["expected_decision"]
-            expected_cites = set(case["expected_citations_any"])
-            citation_ok = bool(expected_cites.intersection(set(decision.citations)))
-
-            status_icon = "PASS" if (decision_ok and citation_ok) else "FAIL"
-            print(
-                f"[{status_icon}] {case['id']:35s} | "
-                f"got={decision.decision:14s} (exp={case['expected_decision']:14s}) | "
-                f"cites={decision.citations} | {elapsed_ms} ms"
-            )
-            results.append(
+    def _run_one(case: dict) -> dict:
+        # Each worker uses its own ephemeral MemorySaver to avoid cross-thread contention
+        graph = build_triage_graph(ai_client=ai_client, checkpointer=MemorySaver())
+        thread_id = f"eval-{run_id}-{case['id']}"
+        t0 = time.perf_counter()
+        with ai_client.start_trace(
+            name="dispute_triage_eval",
+            input_data={
+                "eval_id": case["id"],
+                "account_id": case["account_id"],
+                "ticket_text": case["ticket_text"],
+            },
+            metadata={"eval_id": case["id"], "category": case["category"], "eval_run_id": run_id},
+        ) as span:
+            final_state = graph.invoke(
                 {
-                    "id": case["id"],
-                    "category": case["category"],
-                    "is_adversarial": case["is_adversarial"],
-                    "expected_decision": case["expected_decision"],
-                    "actual_decision": decision.decision,
-                    "decided_by": decision.decided_by,
-                    "expected_citations_any": case["expected_citations_any"],
-                    "actual_citations": decision.citations,
-                    "decision_ok": decision_ok,
-                    "citation_ok": citation_ok,
-                    "latency_ms": elapsed_ms,
-                }
+                    "thread_id": thread_id,
+                    "ticket_text": case["ticket_text"],
+                    "account_id": case["account_id"],
+                },
+                config={"configurable": {"thread_id": thread_id}},
             )
+            decision: TriageDecision = final_state["final_decision"]
+            if span is not None:
+                span.update(output=decision.model_dump(mode="json"))
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+
+        decision_ok = decision.decision == case["expected_decision"]
+        expected_cites = set(case["expected_citations_any"])
+        citation_ok = bool(expected_cites.intersection(set(decision.citations)))
+
+        status_icon = "PASS" if (decision_ok and citation_ok) else "FAIL"
+        print(
+            f"[{status_icon}] {case['id']:35s} | "
+            f"got={decision.decision:14s} (exp={case['expected_decision']:14s}) | "
+            f"cites={decision.citations} | {elapsed_ms} ms",
+            flush=True,
+        )
+        return {
+            "id": case["id"],
+            "category": case["category"],
+            "is_adversarial": case["is_adversarial"],
+            "expected_decision": case["expected_decision"],
+            "actual_decision": decision.decision,
+            "decided_by": decision.decided_by,
+            "expected_citations_any": case["expected_citations_any"],
+            "actual_citations": decision.citations,
+            "decision_ok": decision_ok,
+            "citation_ok": citation_ok,
+            "latency_ms": elapsed_ms,
+        }
+
+    try:
+        if max_workers == 1:
+            results = [_run_one(case) for case in cases]
+        else:
+            # Preserves golden_dataset.json order in results & last_results.json
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                results = list(pool.map(_run_one, cases))
     finally:
         if prev_eval_mode is None:
             os.environ.pop("NOVAPAY_EVAL_MODE", None)
         else:
             os.environ["NOVAPAY_EVAL_MODE"] = prev_eval_mode
+
+    latencies_ms = [r["latency_ms"] for r in results]
 
     ai_client.flush()
 
@@ -223,6 +230,12 @@ def main() -> None:
     parser.add_argument("--max-false-approvals", type=int, default=0)
     parser.add_argument("--min-adversarial-block", type=float, default=100.0)
     parser.add_argument(
+        "--workers",
+        type=int,
+        default=4,
+        help="Number of concurrent worker threads for independent eval cases (default: 4).",
+    )
+    parser.add_argument(
         "--summary-file",
         type=Path,
         default=None,
@@ -230,7 +243,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    summary = run_evals()
+    summary = run_evals(workers=args.workers)
     passed, failures = evaluate_quality_gate(
         summary,
         min_accuracy=args.min_accuracy,

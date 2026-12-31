@@ -106,6 +106,7 @@ def embed_query(
     settings: Settings,
     max_retries: int = 2,
     retry_base_delay: float = 0.5,
+    timeout_seconds: float = 10.0,
     sleep_fn=time.sleep,
 ) -> list[float]:
     """Embed a PII-redacted search query with transient retries + exponential backoff."""
@@ -124,6 +125,7 @@ def embed_query(
                 config=types.EmbedContentConfig(
                     task_type="RETRIEVAL_QUERY",
                     output_dimensionality=settings.embedding_dimensions,
+                    http_options=types.HttpOptions(timeout=int(timeout_seconds * 1000)),
                 ),
             )
             return response.embeddings[0].values

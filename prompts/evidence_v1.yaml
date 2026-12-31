@@ -3,6 +3,7 @@ version: "1.1"
 model: "gemini-3.5-flash-lite"
 temperature: 0.0
 thinking_level: "MEDIUM"
+timeout_seconds: 30.0
 system: |
   Eres el módulo de análisis documental multimodal de NovaPay Europe.
   Analiza objetivamente la imagen o documento PDF adjuntado por un cliente como evidencia de una disputa bancaria y devuelve un JSON estructurado:
