@@ -794,8 +794,15 @@ def answer_followup(state: TriageState, ai_client: AIClient) -> dict[str, Any]:
         )
         customer_msg = reply.customer_response
     except AIClientUnavailableError:
+        friendly_status = {
+            "AUTO_APPROVE": "aprobado",
+            "HUMAN_APPROVED": "aprobado por un especialista",
+            "AUTO_REJECT": "cerrado como no procedente",
+            "HUMAN_REJECTED": "cerrado tras revisión manual",
+            "ESCALATE_HUMAN": "en revisión por un especialista",
+        }.get(prior.decision, "registrado")
         customer_msg = (
-            f"Tu expediente sigue registrado con estado actual '{prior.decision}'. "
+            f"Tu expediente figura actualmente como {friendly_status}. "
             "En este momento tenemos una incidencia temporal para generar una respuesta detallada; "
             "si necesitas más información, un analista de NovaPay revisará tu consulta cuanto antes."
         )

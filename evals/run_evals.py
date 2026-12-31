@@ -47,9 +47,9 @@ def run_evals() -> dict:
     run_id = uuid.uuid4().hex[:8]
 
     # Isolate evals from production state: use ephemeral MemorySaver checkpoints,
-    # unique per-run thread IDs, and disable writes to `customer_memories`.
-    prev_disable_mem = os.environ.get("NOVAPAY_DISABLE_MEMORY_WRITE")
-    os.environ["NOVAPAY_DISABLE_MEMORY_WRITE"] = "1"
+    # unique per-run thread IDs, and disable memory reads/writes + dispute_actions writes.
+    prev_eval_mode = os.environ.get("NOVAPAY_EVAL_MODE")
+    os.environ["NOVAPAY_EVAL_MODE"] = "1"
     try:
         checkpointer = MemorySaver()
         graph = build_triage_graph(ai_client=ai_client, checkpointer=checkpointer)
@@ -106,10 +106,10 @@ def run_evals() -> dict:
                 }
             )
     finally:
-        if prev_disable_mem is None:
-            os.environ.pop("NOVAPAY_DISABLE_MEMORY_WRITE", None)
+        if prev_eval_mode is None:
+            os.environ.pop("NOVAPAY_EVAL_MODE", None)
         else:
-            os.environ["NOVAPAY_DISABLE_MEMORY_WRITE"] = prev_disable_mem
+            os.environ["NOVAPAY_EVAL_MODE"] = prev_eval_mode
 
     ai_client.flush()
 

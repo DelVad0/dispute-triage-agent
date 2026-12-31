@@ -12,6 +12,7 @@ Design principles:
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import psycopg
@@ -94,6 +95,8 @@ def _record_action(
     clause_id: str | None = None,
     settings: Settings | None = None,
 ) -> bool:
+    if os.getenv("NOVAPAY_EVAL_MODE") == "1":
+        return False
     cfg = settings or get_settings()
     try:
         with psycopg.connect(cfg.database_url) as conn:

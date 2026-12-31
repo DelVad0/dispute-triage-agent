@@ -291,7 +291,8 @@ def test_followup_attachment_and_rag_outages_degrade_safely(monkeypatch):
         {"ticket_text": "¿Cuándo llega el dinero?", "final_decision": prior, "messages": []},
         ai_client=down,
     )
-    assert "AUTO_APPROVE" in fu["final_decision"].customer_response
+    assert "aprobado" in fu["final_decision"].customer_response
+    assert "AUTO_APPROVE" not in fu["final_decision"].customer_response
 
 
 def test_memory_and_rag_embeddings_redact_pii_and_respect_eval_disable(monkeypatch):
@@ -326,9 +327,10 @@ def test_memory_and_rag_embeddings_redact_pii_and_respect_eval_disable(monkeypat
     assert "2100 0418 4502" not in captured[1]
     assert "[REDACTED_IBAN]" in captured[1]
 
-    # NOVAPAY_DISABLE_MEMORY_WRITE=1 short-circuits save_customer_memory
-    monkeypatch.setenv("NOVAPAY_DISABLE_MEMORY_WRITE", "1")
+    # NOVAPAY_EVAL_MODE=1 disables memory reads/writes AND dispute_actions writes
+    monkeypatch.setenv("NOVAPAY_EVAL_MODE", "1")
     from app.agent.schemas import TriageDecision
+    from app.agent.tools import _record_action
 
     dummy_decision = TriageDecision(
         decision="AUTO_APPROVE",
@@ -340,3 +342,55 @@ def test_memory_and_rag_embeddings_redact_pii_and_respect_eval_disable(monkeypat
         customer_response="ok",
     )
     assert mem_store.save_customer_memory("ACC-1001", "eval-123", dummy_decision) is False
+    assert mem_store.retrieve_customer_memories("ACC-1001", "zara") == []
+    assert _record_action("ACC-1001", "eval-123", "TXN-9002", "ISSUE_PROVISIONAL_CREDIT", "eval") is False
+
+
+def test_triage_route_clears_stale_evidence_analysis_on_followup_turn():
+    from contextlib import nullcontext
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.agent.schemas import TriageDecision
+    from app.api.routes import router
+
+    received_inputs: list[dict] = []
+
+    class _CaptureGraph:
+        def get_state(self, config):
+            return SimpleNamespace(values={}, next=())
+
+        def invoke(self, inp, config):
+            received_inputs.append(inp)
+            return {
+                "final_decision": TriageDecision(
+                    decision="AUTO_APPROVE",
+                    decided_by="llm_policy",
+                    transaction_id="TXN-9002",
+                    citations=["NP-DUP-2.1"],
+                    risk_flags=[],
+                    internal_reasoning="ok",
+                    customer_response="Aprobado.",
+                ),
+                "evidence_analysis": inp.get("evidence_analysis"),
+            }
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.graph = _CaptureGraph()
+    app.state.ai_client = SimpleNamespace(start_trace=lambda **kw: nullcontext(None))
+    client = TestClient(app)
+
+    resp = client.post(
+        "/disputes/triage",
+        json={
+            "account_id": "ACC-1001",
+            "thread_id": "ticket-existing",
+            "ticket_text": "¿Cómo va mi reclamación de Zara Online?",
+        },
+        headers={"X-Forwarded-For": "127.0.0.1"},
+    )
+    assert resp.status_code == 200
+    assert "evidence_analysis" in received_inputs[0]
+    assert received_inputs[0]["evidence_analysis"] is None

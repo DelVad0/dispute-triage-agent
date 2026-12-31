@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
+import uuid
 from pathlib import Path
 
-from langgraph.checkpoint.postgres import PostgresSaver
-from psycopg_pool import ConnectionPool
+from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel, Field
 
 from app.agent.graph import build_triage_graph
@@ -47,18 +48,16 @@ def run_llm_judge() -> dict:
     settings = get_settings()
     ai_client = AIClient(settings=settings)
     rows = []
+    run_id = uuid.uuid4().hex[:8]
+    prev_eval_mode = os.environ.get("NOVAPAY_EVAL_MODE")
+    os.environ["NOVAPAY_EVAL_MODE"] = "1"
 
-    with ConnectionPool(
-        conninfo=settings.database_url,
-        max_size=5,
-        kwargs={"autocommit": True, "prepare_threshold": 0},
-    ) as pool:
-        checkpointer = PostgresSaver(pool)
-        checkpointer.setup()
+    try:
+        checkpointer = MemorySaver()
         graph = build_triage_graph(ai_client=ai_client, checkpointer=checkpointer)
 
         for case in cases:
-            tid = f"judge-{case['id']}"
+            tid = f"judge-{run_id}-{case['id']}"
             final_state = graph.invoke(
                 {
                     "thread_id": tid,
@@ -79,7 +78,7 @@ def run_llm_judge() -> dict:
                     "customer_response": dec.customer_response,
                 },
                 response_schema=JudgeScore,
-                trace_metadata={"eval_id": case["id"], "role": "llm_as_a_judge"},
+                trace_metadata={"eval_id": case["id"], "role": "llm_as_a_judge", "eval_run_id": run_id},
             )
             print(
                 f"[JUDGE] {case['id']:33s} | ground={score.groundedness}/5 "
@@ -95,6 +94,11 @@ def run_llm_judge() -> dict:
                     "justification": score.justification,
                 }
             )
+    finally:
+        if prev_eval_mode is None:
+            os.environ.pop("NOVAPAY_EVAL_MODE", None)
+        else:
+            os.environ["NOVAPAY_EVAL_MODE"] = prev_eval_mode
 
     ai_client.flush()
     n = len(rows)

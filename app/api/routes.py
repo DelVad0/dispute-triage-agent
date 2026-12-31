@@ -225,9 +225,8 @@ def triage_dispute(payload: TriageRequest, request: Request) -> TriageResponse:
             "thread_id": thread_id,
             "account_id": payload.account_id,
             "ticket_text": payload.ticket_text,
+            "evidence_analysis": evidence_dict,
         }
-        if evidence_dict is not None:
-            invoke_input["evidence_analysis"] = evidence_dict
 
         final_state = graph.invoke(
             invoke_input,
@@ -343,9 +342,8 @@ def triage_dispute_stream(payload: TriageRequest, request: Request) -> Streaming
                         "thread_id": thread_id,
                         "account_id": payload.account_id,
                         "ticket_text": payload.ticket_text,
+                        "evidence_analysis": evidence_dict,
                     }
-                    if evidence_dict is not None:
-                        stream_input["evidence_analysis"] = evidence_dict
 
                     for update in graph.stream(
                         stream_input,

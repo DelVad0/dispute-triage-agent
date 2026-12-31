@@ -92,7 +92,11 @@ def save_customer_memory(
     settings: Settings | None = None,
 ) -> bool:
     """Persist a closed dispute episode into `customer_memories` (best-effort)."""
-    if not account_id or os.getenv("NOVAPAY_DISABLE_MEMORY_WRITE") == "1":
+    if (
+        not account_id
+        or os.getenv("NOVAPAY_EVAL_MODE") == "1"
+        or os.getenv("NOVAPAY_DISABLE_MEMORY_WRITE") == "1"
+    ):
         return False
 
     summary = build_memory_summary(decision, db_context)
@@ -136,7 +140,7 @@ def retrieve_customer_memories(
     settings: Settings | None = None,
 ) -> list[CustomerMemory]:
     """Semantic search over past episodes strictly scoped to `account_id`."""
-    if not account_id:
+    if not account_id or os.getenv("NOVAPAY_EVAL_MODE") == "1":
         return []
 
     norm_account = account_id.strip().upper()
