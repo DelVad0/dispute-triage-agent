@@ -390,7 +390,6 @@ dependencies = [
     { name = "psycopg", extra = ["binary"] },
     { name = "psycopg-pool" },
     { name = "pydantic-settings" },
-    { name = "pymupdf" },
     { name = "pyyaml" },
     { name = "uvicorn" },
 ]
@@ -398,6 +397,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "httpx" },
+    { name = "pymupdf" },
     { name = "pytest" },
 ]
 
@@ -413,7 +413,6 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.11" },
     { name = "psycopg-pool", specifier = ">=3.3.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
-    { name = "pymupdf", specifier = ">=2.3" },
     { name = "pyyaml", specifier = ">=6.0.5" },
     { name = "uvicorn", specifier = ">=0.58.0" },
 ]
@@ -421,6 +420,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "pymupdf", specifier = ">=2.3" },
     { name = "pytest", specifier = ">=9.2.0" },
 ]
 
