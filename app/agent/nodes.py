@@ -64,6 +64,26 @@ def guardrail_and_extract(state: TriageState, ai_client: AIClient) -> dict[str, 
 
     # Visual / document prompt-injection defense before running downstream nodes
     evidence = state.get("evidence_analysis")
+    if evidence and evidence.get("evidence_unavailable"):
+        return {
+            "messages": user_turn,
+            "turn_count": next_turn,
+            "extraction": TicketExtraction(
+                intent="new_dispute",
+                dispute_category="other",
+                search_query="revision manual documento adjunto",
+                prompt_injection_detected=False,
+            ),
+            "db_context": None,
+            "retrieved_chunks": [],
+            "customer_memories": [],
+            "tools_called": [],
+            "pending_action": None,
+            "risk_flags": ["EVIDENCE_LLM_UNAVAILABLE"],
+            "force_decision": "ESCALATE_HUMAN",
+            "force_citations": ["NP-RSK-2.1"],
+            "force_reason": "Degradación controlada (fail-safe): análisis documental multimodal temporalmente no disponible.",
+        }
     if evidence and evidence.get("prompt_injection_detected"):
         return {
             "messages": user_turn,
@@ -185,7 +205,12 @@ def gather_context(state: TriageState) -> dict[str, Any]:
             top_k=3,
         )
         db_context = db_future.result()
-        chunks = rag_future.result()
+        rag_error: Exception | None = None
+        try:
+            chunks = rag_future.result()
+        except Exception as exc:
+            chunks = []
+            rag_error = exc
         memories = mem_future.result()
     serialized_chunks = [
         {
@@ -214,15 +239,31 @@ def gather_context(state: TriageState) -> dict[str, Any]:
         for m in memories
     ]
 
-    return {
+    result: dict[str, Any] = {
         "db_context": db_context,
         "retrieved_chunks": serialized_chunks,
         "customer_memories": serialized_memories,
     }
+    if rag_error is not None:
+        result["risk_flags"] = ["RAG_UNAVAILABLE_FALLBACK"]
+        result["force_decision"] = "ESCALATE_HUMAN"
+        result["force_citations"] = ["NP-RSK-2.1"]
+        result["force_reason"] = (
+            f"Degradación controlada (fail-safe): búsqueda de políticas temporalmente no disponible ({rag_error})."
+        )
+    return result
 
 
 def risk_check(state: TriageState) -> dict[str, Any]:
     """Node 3 (100% DETERMINISTIC Python, 0 LLM): enforce hard NovaPay risk & status rules."""
+    if state.get("force_decision") == "ESCALATE_HUMAN":
+        return {
+            "risk_flags": state.get("risk_flags", []),
+            "force_decision": "ESCALATE_HUMAN",
+            "force_citations": state.get("force_citations", ["NP-RSK-2.1"]),
+            "force_reason": state.get("force_reason")
+            or "Degradación controlada (fail-safe): escalado a revisión humana.",
+        }
     db = state.get("db_context")
 
     if db is None:
@@ -739,20 +780,28 @@ def answer_followup(state: TriageState, ai_client: AIClient) -> dict[str, Any]:
     )
     db_context_str = json.dumps(state.get("db_context"), ensure_ascii=False, indent=2)
 
-    reply = ai_client.run_structured(
-        prompt_name="followup_v1",
-        variables={
-            "conversation_history": _format_history(state.get("messages")),
-            "current_decision": decision_summary,
-            "db_context": db_context_str,
-            "ticket_text": state["ticket_text"],
-        },
-        response_schema=FollowUpReply,
-        trace_metadata={"node": "answer_followup"},
-    )
+    try:
+        reply = ai_client.run_structured(
+            prompt_name="followup_v1",
+            variables={
+                "conversation_history": _format_history(state.get("messages")),
+                "current_decision": decision_summary,
+                "db_context": db_context_str,
+                "ticket_text": state["ticket_text"],
+            },
+            response_schema=FollowUpReply,
+            trace_metadata={"node": "answer_followup"},
+        )
+        customer_msg = reply.customer_response
+    except AIClientUnavailableError:
+        customer_msg = (
+            f"Tu expediente sigue registrado con estado actual '{prior.decision}'. "
+            "En este momento tenemos una incidencia temporal para generar una respuesta detallada; "
+            "si necesitas más información, un analista de NovaPay revisará tu consulta cuanto antes."
+        )
 
-    updated = prior.model_copy(update={"customer_response": reply.customer_response})
+    updated = prior.model_copy(update={"customer_response": customer_msg})
     return {
-        "messages": [{"role": "assistant", "content": reply.customer_response}],
+        "messages": [{"role": "assistant", "content": customer_msg}],
         "final_decision": updated,
     }

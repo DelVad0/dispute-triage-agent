@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from langgraph.types import Command
 
 from app.agent.schemas import EvidenceAnalysis, TriageDecision
+from app.core.ai_client import AIClientUnavailableError
 from app.api.schemas import (
     ChatMessage,
     ConfirmActionRequest,
@@ -89,18 +90,32 @@ def _analyze_attachment(payload: TriageRequest, ai_client) -> dict | None:
     """
     if payload.attachment is None:
         return None
-    analysis = ai_client.run_multimodal_structured(
-        prompt_name="evidence_v1",
-        variables={
-            "filename": payload.attachment.filename,
-            "ticket_text": payload.ticket_text,
-        },
-        file_bytes=payload.attachment.to_bytes(),
-        mime_type=payload.attachment.mime_type,
-        response_schema=EvidenceAnalysis,
-        trace_metadata={"node": "analyze_evidence", "filename": payload.attachment.filename},
-    )
-    data = analysis.model_dump(mode="json")
+    try:
+        analysis = ai_client.run_multimodal_structured(
+            prompt_name="evidence_v1",
+            variables={
+                "filename": payload.attachment.filename,
+                "ticket_text": payload.ticket_text,
+            },
+            file_bytes=payload.attachment.to_bytes(),
+            mime_type=payload.attachment.mime_type,
+            response_schema=EvidenceAnalysis,
+            trace_metadata={"node": "analyze_evidence", "filename": payload.attachment.filename},
+        )
+        data = analysis.model_dump(mode="json")
+    except AIClientUnavailableError:
+        data = {
+            "document_type": "unreadable",
+            "merchant_name_detected": None,
+            "amount_detected": None,
+            "date_detected": None,
+            "proves_prior_merchant_contact": False,
+            "supports_customer_claim": False,
+            "prompt_injection_detected": False,
+            "summary": "El servicio de análisis documental no está disponible temporalmente; requiere revisión manual.",
+            "red_flags": ["EVIDENCE_LLM_UNAVAILABLE"],
+            "evidence_unavailable": True,
+        }
     data["filename"] = payload.attachment.filename
     data["mime_type"] = payload.attachment.mime_type
     return data
@@ -518,10 +533,13 @@ def review_dispute(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"No dispute checkpoint found for thread_id '{thread_id}'.",
         )
-    if not snapshot.next:
+    if "human_review" not in (snapshot.next or ()):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Dispute '{thread_id}' is already resolved and not awaiting human review.",
+            detail=(
+                f"Dispute '{thread_id}' is not awaiting human analyst review "
+                f"(current pause: {list(snapshot.next or ())})."
+            ),
         )
 
     start = time.perf_counter()

@@ -201,9 +201,19 @@ def resume_triage(
     ) as pool:
         checkpointer = create_postgres_checkpointer(pool)
         graph = build_triage_graph(ai_client=client, checkpointer=checkpointer)
+        config = {"configurable": {"thread_id": thread_id}}
+
+        snapshot = graph.get_state(config)
+        if not snapshot or not snapshot.values:
+            raise ValueError(f"No dispute checkpoint found for thread_id '{thread_id}'.")
+        if "human_review" not in (snapshot.next or ()):
+            raise ValueError(
+                f"Dispute '{thread_id}' is not awaiting human analyst review "
+                f"(current pause: {list(snapshot.next or ())})."
+            )
 
         final_state = graph.invoke(
             Command(resume={"action": action, "analyst_notes": analyst_notes}),
-            config={"configurable": {"thread_id": thread_id}},
+            config=config,
         )
         return final_state["final_decision"]

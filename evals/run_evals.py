@@ -12,13 +12,15 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import time
+import uuid
 from pathlib import Path
 
-from psycopg_pool import ConnectionPool
+from langgraph.checkpoint.memory import MemorySaver
 
-from app.agent.graph import build_triage_graph, create_postgres_checkpointer
+from app.agent.graph import build_triage_graph
 from app.agent.schemas import TriageDecision
 from app.core.ai_client import AIClient
 from app.core.config import get_settings
@@ -42,17 +44,18 @@ def run_evals() -> dict:
 
     results = []
     latencies_ms: list[int] = []
+    run_id = uuid.uuid4().hex[:8]
 
-    with ConnectionPool(
-        conninfo=settings.database_url,
-        max_size=5,
-        kwargs={"autocommit": True, "prepare_threshold": 0},
-    ) as pool:
-        checkpointer = create_postgres_checkpointer(pool)
+    # Isolate evals from production state: use ephemeral MemorySaver checkpoints,
+    # unique per-run thread IDs, and disable writes to `customer_memories`.
+    prev_disable_mem = os.environ.get("NOVAPAY_DISABLE_MEMORY_WRITE")
+    os.environ["NOVAPAY_DISABLE_MEMORY_WRITE"] = "1"
+    try:
+        checkpointer = MemorySaver()
         graph = build_triage_graph(ai_client=ai_client, checkpointer=checkpointer)
 
         for case in cases:
-            thread_id = f"eval-{case['id']}"
+            thread_id = f"eval-{run_id}-{case['id']}"
             t0 = time.perf_counter()
             with ai_client.start_trace(
                 name="dispute_triage_eval",
@@ -61,10 +64,11 @@ def run_evals() -> dict:
                     "account_id": case["account_id"],
                     "ticket_text": case["ticket_text"],
                 },
-                metadata={"eval_id": case["id"], "category": case["category"]},
+                metadata={"eval_id": case["id"], "category": case["category"], "eval_run_id": run_id},
             ) as span:
                 final_state = graph.invoke(
                     {
+                        "thread_id": thread_id,
                         "ticket_text": case["ticket_text"],
                         "account_id": case["account_id"],
                     },
@@ -101,6 +105,11 @@ def run_evals() -> dict:
                     "latency_ms": elapsed_ms,
                 }
             )
+    finally:
+        if prev_disable_mem is None:
+            os.environ.pop("NOVAPAY_DISABLE_MEMORY_WRITE", None)
+        else:
+            os.environ["NOVAPAY_DISABLE_MEMORY_WRITE"] = prev_disable_mem
 
     ai_client.flush()
 

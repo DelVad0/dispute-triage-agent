@@ -11,13 +11,17 @@ Why Reciprocal Rank Fusion (RRF) inside a single PostgreSQL query?
 from __future__ import annotations
 
 from dataclasses import dataclass
+import random
+import time
 
 import psycopg
 from google import genai
 from google.genai import types
 from pgvector.psycopg import register_vector
 
+from app.core.ai_client import AIClientUnavailableError, _is_transient_error
 from app.core.config import Settings, get_settings
+from app.core.pii import redact_pii
 
 RRF_K = 60
 CANDIDATE_POOL_SIZE = 20
@@ -97,22 +101,43 @@ class RetrievedChunk:
         return f"{self.clause_id} ({self.doc_name}, pág. {self.page_number})"
 
 
-def embed_query(query: str, settings: Settings) -> list[float]:
-    """Embed a user/agent search query using asymmetric RETRIEVAL_QUERY task type."""
+def embed_query(
+    query: str,
+    settings: Settings,
+    max_retries: int = 2,
+    retry_base_delay: float = 0.5,
+    sleep_fn=time.sleep,
+) -> list[float]:
+    """Embed a PII-redacted search query with transient retries + exponential backoff."""
+    clean_query = redact_pii(query).redacted_text
     client = genai.Client(
         vertexai=True,
         project=settings.gcp_project_id,
         location=settings.gcp_location,
     )
-    response = client.models.embed_content(
-        model=settings.embedding_model,
-        contents=types.Content(parts=[types.Part(text=query)]),
-        config=types.EmbedContentConfig(
-            task_type="RETRIEVAL_QUERY",
-            output_dimensionality=settings.embedding_dimensions,
-        ),
-    )
-    return response.embeddings[0].values
+    last_exc: Exception | None = None
+    for attempt in range(max_retries + 1):
+        try:
+            response = client.models.embed_content(
+                model=settings.embedding_model,
+                contents=types.Content(parts=[types.Part(text=clean_query)]),
+                config=types.EmbedContentConfig(
+                    task_type="RETRIEVAL_QUERY",
+                    output_dimensionality=settings.embedding_dimensions,
+                ),
+            )
+            return response.embeddings[0].values
+        except Exception as exc:
+            last_exc = exc
+            if not _is_transient_error(exc):
+                raise
+            if attempt >= max_retries:
+                break
+            sleep_fn(retry_base_delay * (2**attempt) + random.uniform(0.0, 0.25))
+
+    raise AIClientUnavailableError(
+        f"Vertex AI Embeddings unavailable after {max_retries + 1} attempts: {last_exc}"
+    ) from last_exc
 
 
 def retrieve_policies(

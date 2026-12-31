@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+import os
 from typing import Any
 
 import psycopg
@@ -24,6 +25,7 @@ from psycopg.rows import dict_row
 
 from app.agent.schemas import TriageDecision
 from app.core.config import Settings, get_settings
+from app.core.pii import redact_pii
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,7 @@ class CustomerMemory:
 
 
 def _embed_memory_text(text: str, task_type: str, settings: Settings) -> list[float]:
+    clean_text = redact_pii(text).redacted_text
     client = genai.Client(
         vertexai=True,
         project=settings.gcp_project_id,
@@ -50,7 +53,7 @@ def _embed_memory_text(text: str, task_type: str, settings: Settings) -> list[fl
     )
     response = client.models.embed_content(
         model=settings.embedding_model,
-        contents=types.Content(parts=[types.Part(text=text)]),
+        contents=types.Content(parts=[types.Part(text=clean_text)]),
         config=types.EmbedContentConfig(
             task_type=task_type,
             output_dimensionality=settings.embedding_dimensions,
@@ -89,7 +92,7 @@ def save_customer_memory(
     settings: Settings | None = None,
 ) -> bool:
     """Persist a closed dispute episode into `customer_memories` (best-effort)."""
-    if not account_id:
+    if not account_id or os.getenv("NOVAPAY_DISABLE_MEMORY_WRITE") == "1":
         return False
 
     summary = build_memory_summary(decision, db_context)
